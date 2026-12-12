@@ -1,0 +1,460 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public creator profile for SL TIKTOK without PII, with RBAC role and wallet counters.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[a-z0-9_\\.]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "bio": { "type": "string", "maxLength": 240 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "coverUrl": { "type": "string", "maxLength": 512 },
+        "role": { "type": "string", "enum": ["user", "owner"] },
+        "isPrivate": { "type": "boolean" },
+        "isSuspended": { "type": "boolean" },
+        "isVerified": { "type": "boolean" },
+        "lastVerifiedOrderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followersCount": { "type": "number" },
+        "followingCount": { "type": "number" },
+        "totalLikesCount": { "type": "number" },
+        "coinsBalance": { "type": "number" },
+        "diamondsBalance": { "type": "number" },
+        "adEarningsUsd": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "bio", "avatarUrl", "coverUrl", "isPrivate", "isSuspended", "isVerified", "followersCount", "followingCount", "totalLikesCount", "createdAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Owner-only PII and notification preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "language": { "type": "string", "enum": ["en", "si"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "language", "updatedAt"]
+    },
+    "VideoPost": {
+      "title": "VideoPost",
+      "description": "Short-form vertical video post metadata and engagement counters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorUsername": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "creatorAvatarUrl": { "type": "string", "maxLength": 512 },
+        "videoUrl": { "type": "string", "maxLength": 1024 },
+        "thumbnailUrl": { "type": "string", "maxLength": 512 },
+        "soundUrl": { "type": "string", "maxLength": 1024 },
+        "soundCoverUrl": { "type": "string", "maxLength": 512 },
+        "templateId": { "type": "string", "maxLength": 128 },
+        "templateName": { "type": "string", "maxLength": 80 },
+        "templateType": { "type": "string", "enum": ["NONE", "APP", "CAPCUT"] },
+        "slideUrls": { "type": "array", "description": "Up to 10 media slide URLs for App Templates." },
+        "capcutTemplateUrl": { "type": "string", "maxLength": 512 },
+        "textOverlay": { "type": "string", "maxLength": 140 },
+        "textOverlayPos": { "type": "string", "enum": ["top", "center", "bottom"] },
+        "stickers": { "type": "array", "description": "Up to 10 serialized sticker tokens placed in editor." },
+        "filterName": { "type": "string", "maxLength": 32 },
+        "allowComments": { "type": "boolean" },
+        "allowDuetStitch": { "type": "boolean" },
+        "muteOriginalAudio": { "type": "boolean" },
+        "originalAudioVolume": { "type": "number" },
+        "soundVolume": { "type": "number" },
+        "trimStartSec": { "type": "number" },
+        "trimEndSec": { "type": "number" },
+        "isFeatured": { "type": "boolean" },
+        "lastBoostOrderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caption": { "type": "string", "maxLength": 500 },
+        "hashtags": { "type": "array", "description": "Up to 10 lowercase hashtags." },
+        "soundTitle": { "type": "string", "maxLength": 120 },
+        "durationMs": { "type": "number" },
+        "viewsCount": { "type": "number" },
+        "likesCount": { "type": "number" },
+        "dislikesCount": { "type": "number" },
+        "commentsCount": { "type": "number" },
+        "savesCount": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "FRIENDS", "PRIVATE"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "REMOVED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "creatorId", "creatorUsername", "creatorAvatarUrl", "videoUrl", "thumbnailUrl", "caption", "hashtags", "soundTitle", "durationMs", "viewsCount", "likesCount", "dislikesCount", "commentsCount", "savesCount", "visibility", "status", "createdAt"]
+    },
+    "RepostRecord": {
+      "title": "RepostRecord",
+      "description": "User repost reference to a video.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 258, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "videoId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "videoId", "createdAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable monetization ledger entry for coin purchases, gifts, boosts, badges, ad revenue, and payouts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["COIN_PURCHASE", "GIFT_SENT", "GIFT_RECEIVED", "AD_REVENUE", "PAYOUT", "VIDEO_BOOST", "VERIFIED_BADGE", "PAYOUT_FEE", "CREATOR_SUBSCRIPTION"] },
+        "amountCoins": { "type": "number" },
+        "amountDiamonds": { "type": "number" },
+        "amountUsd": { "type": "number" },
+        "platformFeeUsd": { "type": "number" },
+        "amountLkr": { "type": "number" },
+        "platformFeeLkr": { "type": "number" },
+        "gateway": { "type": "string", "maxLength": 40 },
+        "payhereOrderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "targetUserId", "type", "amountCoins", "amountDiamonds", "amountUsd", "platformFeeUsd", "description", "createdAt"]
+    },
+    "PayoutRequest": {
+      "title": "PayoutRequest",
+      "description": "Creator withdrawal request managed by the Owner Admin Control Center.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "amountDiamonds": { "type": "number" },
+        "amountUsd": { "type": "number" },
+        "amountLkr": { "type": "number" },
+        "method": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "destinationLabel": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "accountHolderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["PENDING", "PAID", "REJECTED"] },
+        "adminNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "username", "amountDiamonds", "amountUsd", "amountLkr", "method", "destinationLabel", "accountHolderName", "status", "adminNote", "createdAt", "updatedAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Owner-controlled global monetization rates, eligibility thresholds, and maintenance switches.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "maintenanceMode": { "type": "boolean" },
+        "platformFeePct": { "type": "number" },
+        "creatorRewardsUsdPer1kViews": { "type": "number" },
+        "diamondUsdValue": { "type": "number" },
+        "usdToLkrRate": { "type": "number" },
+        "minWithdrawDiamonds": { "type": "number" },
+        "minFollowersToEarn": { "type": "number" },
+        "minViewsToEarn": { "type": "number" },
+        "adsGlobalEnabled": { "type": "boolean" },
+        "adsRevenueSharePct": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "maintenanceMode", "platformFeePct", "creatorRewardsUsdPer1kViews", "diamondUsdValue", "usdToLkrRate", "minWithdrawDiamonds", "minFollowersToEarn", "minViewsToEarn", "adsGlobalEnabled", "adsRevenueSharePct", "updatedAt"]
+    },
+    "OwnerSettingsMain": {
+      "title": "OwnerSettingsMain",
+      "description": "Public PayHere checkout config and real-time LKR platform revenue totals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "payhereMerchantId": { "type": "string", "maxLength": 64 },
+        "payhereSandbox": { "type": "boolean" },
+        "totalCoinSalesLkr": { "type": "number" },
+        "totalGiftCommissionLkr": { "type": "number" },
+        "totalBoostRevenueLkr": { "type": "number" },
+        "totalVerifiedBadgeLkr": { "type": "number" },
+        "totalPayoutFeesLkr": { "type": "number" },
+        "totalRevenueLkr": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "payhereMerchantId", "payhereSandbox", "totalCoinSalesLkr", "totalGiftCommissionLkr", "totalBoostRevenueLkr", "totalVerifiedBadgeLkr", "totalPayoutFeesLkr", "totalRevenueLkr", "updatedAt"]
+    },
+    "OwnerBankVault": {
+      "title": "OwnerBankVault",
+      "description": "Owner-only encrypted/locked Sri Lankan bank settlement account and PayHere merchant settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bankName": { "type": "string", "maxLength": 80 },
+        "branchName": { "type": "string", "maxLength": 80 },
+        "accountNumber": { "type": "string", "maxLength": 40 },
+        "accountHolderName": { "type": "string", "maxLength": 80 },
+        "payhereMerchantId": { "type": "string", "maxLength": 64 },
+        "payhereSandbox": { "type": "boolean" },
+        "isLocked": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "bankName", "branchName", "accountNumber", "accountHolderName", "payhereMerchantId", "payhereSandbox", "isLocked", "updatedAt"]
+    },
+    "VideoReaction": {
+      "title": "VideoReaction",
+      "description": "Per-user like or dislike reaction on a video.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["LIKE", "DISLIKE"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "createdAt"]
+    },
+    "CommentItem": {
+      "title": "CommentItem",
+      "description": "Text, voice, or video comment posted on a video, with optional reply target.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "videoId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "likesCount": { "type": "number" },
+        "commentType": { "type": "string", "enum": ["TEXT", "VOICE", "VIDEO"] },
+        "audioUrl": { "type": "string", "maxLength": 1024 },
+        "audioDurationMs": { "type": "number" },
+        "videoUrl": { "type": "string", "maxLength": 1024 },
+        "videoThumbnailUrl": { "type": "string", "maxLength": 1024 },
+        "replyToId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "replyToUsername": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "videoId", "userId", "username", "avatarUrl", "text", "likesCount", "createdAt"]
+    },
+    "CommentLike": {
+      "title": "CommentLike",
+      "description": "Per-user like edge on a video comment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "FollowEdge": {
+      "title": "FollowEdge",
+      "description": "Following relationship edge.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "createdAt"]
+    },
+    "SavedVideoEdge": {
+      "title": "SavedVideoEdge",
+      "description": "User bookmarked or liked video reference.",
+      "type": "object",
+      "properties": {
+        "videoId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["videoId", "savedAt"]
+    },
+    "BlockedUserEdge": {
+      "title": "BlockedUserEdge",
+      "description": "User block record.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "blockedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "User activity notification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "category": { "type": "string", "enum": ["FOLLOWERS", "ACTIVITY", "SYSTEM"] },
+        "actorUsername": { "type": "string", "maxLength": 32 },
+        "actorAvatarUrl": { "type": "string", "maxLength": 512 },
+        "targetVideoId": { "type": "string", "maxLength": 128 },
+        "targetVideoThumb": { "type": "string", "maxLength": 512 },
+        "isRead": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "actorUid", "title", "body", "createdAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Direct message thread between two participants.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 258, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantIds": { "type": "array", "description": "Exactly 2 sorted participant UIDs." },
+        "participantUsernames": { "type": "object" },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participantIds", "lastMessage", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Single message within a direct message thread (text, emoji, voice note, or shared video).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "messageType": { "type": "string", "enum": ["TEXT", "EMOJI", "VOICE", "VIDEO"] },
+        "audioUrl": { "type": "string", "maxLength": 1024 },
+        "audioDurationMs": { "type": "number" },
+        "sharedVideoId": { "type": "string", "maxLength": 128 },
+        "sharedVideoTitle": { "type": "string", "maxLength": 200 },
+        "sharedVideoThumb": { "type": "string", "maxLength": 512 },
+        "sharedVideoCreator": { "type": "string", "maxLength": 32 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "text", "createdAt"]
+    },
+    "ContentReport": {
+      "title": "ContentReport",
+      "description": "Content moderation report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["VIDEO", "USER", "COMMENT"] },
+        "targetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["PENDING", "REVIEWED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterId", "targetType", "targetId", "reason", "status", "createdAt"]
+    },
+    "LiveRoom": {
+      "title": "LiveRoom",
+      "description": "Active or ended live stream room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUsername": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isActive": { "type": "boolean" },
+        "viewerCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hostId", "hostUsername", "title", "isActive", "viewerCount", "createdAt"]
+    },
+    "LiveComment": {
+      "title": "LiveComment",
+      "description": "Real-time chat comment inside a live room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "username", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public creator profiles with RBAC role and wallet counters."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only private PII and settings."
+    },
+    "/users/{userId}/following/{targetUid}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Creators followed by the user."
+    },
+    "/users/{userId}/savedVideos/{videoId}": {
+      "schema": { "$ref": "#/entities/SavedVideoEdge" },
+      "description": "Videos saved by the user."
+    },
+    "/users/{userId}/likedVideos/{videoId}": {
+      "schema": { "$ref": "#/entities/SavedVideoEdge" },
+      "description": "Videos liked by the user."
+    },
+    "/users/{userId}/blockedUsers/{targetUid}": {
+      "schema": { "$ref": "#/entities/BlockedUserEdge" },
+      "description": "Users blocked by the user."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Activity notifications for the user."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoPost" },
+      "description": "Short-form video posts."
+    },
+    "/videos/{videoId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/VideoReaction" },
+      "description": "Like/dislike reactions per user."
+    },
+    "/videos/{videoId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/CommentItem" },
+      "description": "Comments on a video (text, voice, video, and replies)."
+    },
+    "/videos/{videoId}/comments/{commentId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/CommentLike" },
+      "description": "Per-user likes on individual comments."
+    },
+    "/reposts/{repostId}": {
+      "schema": { "$ref": "#/entities/RepostRecord" },
+      "description": "Creator and follower video repost references."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Monetization ledger transactions."
+    },
+    "/payout_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PayoutRequest" },
+      "description": "Creator payout withdrawal requests."
+    },
+    "/platform_config/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Owner-controlled global app and monetization configuration."
+    },
+    "/owner_settings/main": {
+      "schema": { "$ref": "#/entities/OwnerSettingsMain" },
+      "description": "Public PayHere config and live LKR revenue totals."
+    },
+    "/owner_settings/bank_vault": {
+      "schema": { "$ref": "#/entities/OwnerBankVault" },
+      "description": "Owner-only locked Sri Lankan bank settlement details."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Direct message thread metadata."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages in a chat thread."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ContentReport" },
+      "description": "Moderation reports submitted by users."
+    },
+    "/liveRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/LiveRoom" },
+      "description": "Active and ended live rooms."
+    },
+    "/liveRooms/{roomId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/LiveComment" },
+      "description": "Real-time comments inside a live room."
+    }
+  }
+}

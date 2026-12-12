@@ -1,0 +1,71 @@
+import { AppTemplate, CapCutTemplate } from '../types';
+
+export const APP_TEMPLATES: AppTemplate[] = [
+  {
+    id: 'tpl_beat_sync',
+    name: 'Colombo Beat Sync',
+    subtitle: 'Fast rhythmic cuts synced to trending beats',
+    effect: 'beat-sync',
+    durationSec: 15,
+    maxSlides: 6,
+    previewImage: '/src/assets/images/sl_colombo_night_1796749677863.jpg',
+    defaultSoundTitle: 'Colombo Nightlife Beat',
+    aspectLabel: '9:16 Reel',
+  },
+  {
+    id: 'tpl_quote_reel',
+    name: 'Daily Motivation Quote',
+    subtitle: 'Minimalist quote overlay with smooth zoom',
+    effect: 'quote-reel',
+    durationSec: 15,
+    maxSlides: 4,
+    previewImage: '/src/assets/images/sl_galle_sunset_1796749676480.jpg',
+    defaultSoundTitle: 'Peaceful Horizon Acoustic',
+    aspectLabel: '9:16 Story',
+  },
+  {
+    id: 'tpl_slow_mo',
+    name: 'Kandy Cultural Slow-Mo',
+    subtitle: 'Dramatic slow-motion reveal for dance & travel',
+    effect: 'slow-mo',
+    durationSec: 20,
+    maxSlides: 5,
+    previewImage: '/src/assets/images/sl_kandy_dance_1796749678216.jpg',
+    defaultSoundTitle: 'Traditional Drums Fusion',
+    aspectLabel: '9:16 HD',
+  },
+  {
+    id: 'tpl_cinematic',
+    name: 'Ceylon Sunset Cinema',
+    subtitle: 'Warm widescreen letterbox & color grade',
+    effect: 'cinematic',
+    durationSec: 20,
+    maxSlides: 6,
+    previewImage: '/src/assets/images/sl_cricket_street_1796749678331.jpg',
+    defaultSoundTitle: 'Island Breeze Lo-Fi',
+    aspectLabel: 'Cinema 9:16',
+  },
+];
+
+export const CAPCUT_TEMPLATES: CapCutTemplate[] = [
+  {
+    id: 'cc_ceylon_vibes',
+    name: 'Sri Lanka Travel Transitions',
+    creator: 'CapCut Studio',
+    clipsRequired: 5,
+    durationSec: 18,
+    previewImage: '/src/assets/images/sl_galle_sunset_1796749676480.jpg',
+    capcutUrl: 'https://www.capcut.com/editor',
+    category: 'Travel',
+  },
+  {
+    id: 'cc_kottu_food',
+    name: 'Street Food Speed Ramp',
+    creator: 'Colombo Edits',
+    clipsRequired: 4,
+    durationSec: 14,
+    previewImage: '/src/assets/images/sl_kottu_chef_1796749679131.jpg',
+    capcutUrl: 'https://www.capcut.com/editor',
+    category: 'Food',
+  },
+];

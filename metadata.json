@@ -1,0 +1,11 @@
+{
+  "name": "Remix SL TIKTOK",
+  "description": "Sri Lankan short-form video community with live streaming, creator studio, direct messaging, and bilingual EN / සිංහල support.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
