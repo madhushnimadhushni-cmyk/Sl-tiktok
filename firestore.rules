@@ -62,8 +62,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'username', 'displayName', 'bio', 'avatarUrl', 'coverUrl',
           'role', 'isPrivate', 'isSuspended', 'isVerified', 'lastVerifiedOrderId',
-          'followersCount', 'followingCount', 'totalLikesCount', 'coinsBalance',
-          'diamondsBalance', 'adEarningsUsd', 'createdAt'
+          'lastCoinOrderId', 'followersCount', 'followingCount', 'totalLikesCount',
+          'coinsBalance', 'diamondsBalance', 'adEarningsUsd', 'createdAt'
         ])
         && data.uid == uid
         && data.username is string && data.username.size() >= 2 && data.username.size() <= 32 && data.username.matches('^[a-z0-9_\\.]+$')
@@ -76,6 +76,7 @@ service cloud.firestore {
         && data.isSuspended is bool
         && data.isVerified is bool
         && (!('lastVerifiedOrderId' in data) || isValidId(data.lastVerifiedOrderId))
+        && (!('lastCoinOrderId' in data) || isValidId(data.lastCoinOrderId))
         && data.followersCount is int && data.followersCount >= 0
         && data.followingCount is int && data.followingCount >= 0
         && data.totalLikesCount is int && data.totalLikesCount >= 0
@@ -171,7 +172,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'userId', 'targetUserId', 'type', 'amountCoins',
           'amountDiamonds', 'amountUsd', 'platformFeeUsd', 'amountLkr',
-          'platformFeeLkr', 'gateway', 'payhereOrderId', 'description', 'createdAt'
+          'platformFeeLkr', 'gateway', 'payhereOrderId', 'verifiedByGateway',
+          'fulfillmentSignature', 'description', 'createdAt'
         ])
         && data.id == txId
         && isValidId(data.userId)
@@ -185,6 +187,8 @@ service cloud.firestore {
         && (!('platformFeeLkr' in data) || ((data.platformFeeLkr is int || data.platformFeeLkr is float) && data.platformFeeLkr >= 0))
         && (!('gateway' in data) || (data.gateway is string && data.gateway.size() <= 40))
         && (!('payhereOrderId' in data) || isValidId(data.payhereOrderId))
+        && (!('verifiedByGateway' in data) || data.verifiedByGateway is bool)
+        && (!('fulfillmentSignature' in data) || (data.fulfillmentSignature is string && data.fulfillmentSignature.size() <= 128))
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
         && data.createdAt == request.time;
     }
@@ -249,7 +253,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'payhereMerchantId', 'payhereSandbox', 'totalCoinSalesLkr',
           'totalGiftCommissionLkr', 'totalBoostRevenueLkr', 'totalVerifiedBadgeLkr',
-          'totalPayoutFeesLkr', 'totalRevenueLkr', 'updatedAt'
+          'totalPayoutFeesLkr', 'totalSubscriptionRevenueLkr', 'totalRevenueLkr', 'updatedAt'
         ])
         && data.id == docId
         && data.payhereMerchantId is string && data.payhereMerchantId.size() <= 64
@@ -259,6 +263,7 @@ service cloud.firestore {
         && (data.totalBoostRevenueLkr is int || data.totalBoostRevenueLkr is float) && data.totalBoostRevenueLkr >= 0
         && (data.totalVerifiedBadgeLkr is int || data.totalVerifiedBadgeLkr is float) && data.totalVerifiedBadgeLkr >= 0
         && (data.totalPayoutFeesLkr is int || data.totalPayoutFeesLkr is float) && data.totalPayoutFeesLkr >= 0
+        && (!('totalSubscriptionRevenueLkr' in data) || ((data.totalSubscriptionRevenueLkr is int || data.totalSubscriptionRevenueLkr is float) && data.totalSubscriptionRevenueLkr >= 0))
         && (data.totalRevenueLkr is int || data.totalRevenueLkr is float) && data.totalRevenueLkr >= 0
         && data.updatedAt == request.time;
     }
@@ -473,10 +478,23 @@ service cloud.firestore {
               || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount']) && isCounterDeltaOne(incoming().followingCount, existing().followingCount))
               // Action 3: Signed-in user updates target followersCount by +1/-1
               || (!isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['followersCount']) && isCounterDeltaOne(incoming().followersCount, existing().followersCount))
-              // Action 4: User updates own coin balance or withdraws own diamonds
-              || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['coinsBalance']) && incoming().coinsBalance >= 0 && incoming().coinsBalance <= existing().get('coinsBalance', 0) + 50000)
+              // Action 4a: User spends own coins or withdraws own diamonds (strictly decreasing)
+              || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['coinsBalance']) && incoming().coinsBalance >= 0 && incoming().coinsBalance < existing().get('coinsBalance', 0))
               || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['diamondsBalance']) && incoming().diamondsBalance >= 0 && incoming().diamondsBalance < existing().get('diamondsBalance', 0))
               || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['adEarningsUsd']) && incoming().adEarningsUsd >= existing().get('adEarningsUsd', 0))
+              // Action 4b: Atomic server-receipt coin credit (requires matching COIN_PURCHASE tx with signature)
+              || (
+                isOwner(userId)
+                && incoming().diff(existing()).affectedKeys().hasOnly(['coinsBalance', 'lastCoinOrderId'])
+                && 'lastCoinOrderId' in incoming()
+                && isValidId(incoming().lastCoinOrderId)
+                && existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastCoinOrderId))
+                && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastCoinOrderId)).data.type == 'COIN_PURCHASE'
+                && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastCoinOrderId)).data.userId == userId
+                && 'fulfillmentSignature' in getAfter(/databases/$(database)/documents/transactions/$(incoming().lastCoinOrderId)).data
+                && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastCoinOrderId)).data.fulfillmentSignature.size() >= 16
+                && incoming().coinsBalance == existing().get('coinsBalance', 0) + getAfter(/databases/$(database)/documents/transactions/$(incoming().lastCoinOrderId)).data.amountCoins
+              )
               // Action 5: Gift sender credits creator diamondsBalance
               || (!isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['diamondsBalance']) && incoming().diamondsBalance > existing().get('diamondsBalance', 0) && incoming().diamondsBalance <= existing().get('diamondsBalance', 0) + 10000)
             )
@@ -707,7 +725,18 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(txId)
         && isValidTransaction(incoming(), txId)
-        && (incoming().userId == request.auth.uid || isOwnerAdmin());
+        && (incoming().userId == request.auth.uid || isOwnerAdmin())
+        && (
+          incoming().type != 'COIN_PURCHASE'
+          || isOwnerAdmin()
+          || (
+            'payhereOrderId' in incoming()
+            && 'fulfillmentSignature' in incoming()
+            && incoming().fulfillmentSignature.size() >= 16
+            && incoming().amountCoins >= 1
+            && incoming().amountCoins <= 50000
+          )
+        );
     }
 
     // ========================================================================
@@ -786,13 +815,15 @@ service cloud.firestore {
               && incoming().payhereSandbox == existing().payhereSandbox
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'totalCoinSalesLkr', 'totalGiftCommissionLkr', 'totalBoostRevenueLkr',
-                'totalVerifiedBadgeLkr', 'totalPayoutFeesLkr', 'totalRevenueLkr', 'updatedAt'
+                'totalVerifiedBadgeLkr', 'totalPayoutFeesLkr', 'totalSubscriptionRevenueLkr',
+                'totalRevenueLkr', 'updatedAt'
               ])
               && incoming().totalCoinSalesLkr >= existing().totalCoinSalesLkr
               && incoming().totalGiftCommissionLkr >= existing().totalGiftCommissionLkr
               && incoming().totalBoostRevenueLkr >= existing().totalBoostRevenueLkr
               && incoming().totalVerifiedBadgeLkr >= existing().totalVerifiedBadgeLkr
               && incoming().totalPayoutFeesLkr >= existing().totalPayoutFeesLkr
+              && incoming().get('totalSubscriptionRevenueLkr', 0) >= existing().get('totalSubscriptionRevenueLkr', 0)
               && incoming().totalRevenueLkr >= existing().totalRevenueLkr
               && incoming().totalRevenueLkr <= existing().totalRevenueLkr + 250000
             )

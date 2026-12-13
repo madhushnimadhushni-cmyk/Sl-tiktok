@@ -41,12 +41,18 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
   );
   const [gatewaysStatus, setGatewaysStatus] = useState<{
     stripeLiveConfigured: boolean;
+    stripeWebhookConfigured: boolean;
     paypalLiveConfigured: boolean;
+    paypalWebhookConfigured: boolean;
     payhereConfigured: boolean;
+    sandboxAllowed: boolean;
   }>({
     stripeLiveConfigured: false,
+    stripeWebhookConfigured: false,
     paypalLiveConfigured: false,
+    paypalWebhookConfigured: false,
     payhereConfigured: false,
+    sandboxAllowed: true,
   });
   const [liveCheckoutUrl, setLiveCheckoutUrl] = useState<{ gateway: string; url: string } | null>(
     null
@@ -62,8 +68,11 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
         if (data) {
           setGatewaysStatus({
             stripeLiveConfigured: Boolean(data.stripeLiveConfigured),
+            stripeWebhookConfigured: Boolean(data.stripeWebhookConfigured),
             paypalLiveConfigured: Boolean(data.paypalLiveConfigured),
+            paypalWebhookConfigured: Boolean(data.paypalWebhookConfigured),
             payhereConfigured: Boolean(data.payhereConfigured),
+            sandboxAllowed: data.sandboxAllowed !== false,
           });
         }
       })
@@ -80,6 +89,9 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
     const orderId = `COIN_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
     try {
       await startPayHereCheckout({
+        uid: currentUser.uid,
+        packageId: selectedPkg.id,
+        purpose: 'COIN_PURCHASE',
         merchantId: ownerSettings.payhereMerchantId,
         sandbox: ownerSettings.payhereSandbox,
         orderId,
@@ -87,7 +99,7 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
         amountLkr: selectedPkg.priceLkr,
         customerName: currentUser.displayName || currentUser.username,
         customerEmail: auth.currentUser?.email || 'creator@sltiktok.lk',
-        onCompleted: async (completedOrderId) => {
+        onCompleted: async (completedOrderId, receipt) => {
           await purchaseCoinsInFirestore({
             uid: currentUser.uid,
             coins: selectedPkg.coins,
@@ -95,7 +107,9 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
             priceUsd: selectedPkg.priceUsdNum,
             gateway: 'PayHere',
             platformFeePct: config.platformFeePct,
-            payhereOrderId: completedOrderId,
+            payhereOrderId: receipt?.orderId || completedOrderId,
+            verifiedByGateway: Boolean(receipt?.verifiedByGateway),
+            fulfillmentSignature: receipt?.fulfillmentSignature,
           });
           window.dispatchEvent(new CustomEvent(WALLET_UPDATED_EVENT));
           setProcessing(false);
@@ -123,14 +137,18 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
     setProcessing(true);
     setLiveCheckoutUrl(null);
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
+
       const hookRes = await fetch('/api/payments/checkout-hook', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           uid: currentUser.uid,
-          coins: selectedPkg.coins,
-          priceUsd: selectedPkg.priceUsdNum,
-          priceLkr: selectedPkg.priceLkr,
+          packageId: selectedPkg.id,
           gateway,
         }),
       });
@@ -138,7 +156,13 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
         ok?: boolean;
         mode?: 'live' | 'sandbox';
         orderId?: string;
+        paypalOrderId?: string;
         checkoutUrl?: string;
+        coins?: number;
+        amountUsd?: number;
+        amountLkr?: number;
+        verifiedByGateway?: boolean;
+        fulfillmentSignature?: string;
         error?: string;
       };
 
@@ -148,23 +172,41 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
       }
 
       if (hookData.mode === 'live' && hookData.checkoutUrl) {
+        try {
+          sessionStorage.setItem(
+            'sl_pending_checkout',
+            JSON.stringify({
+              orderId: hookData.orderId || '',
+              paypalOrderId: hookData.paypalOrderId || '',
+              gateway,
+              uid: currentUser.uid,
+              coins: hookData.coins || selectedPkg.coins,
+              priceLkr: hookData.amountLkr || selectedPkg.priceLkr,
+              priceUsd: hookData.amountUsd || selectedPkg.priceUsdNum,
+            })
+          );
+        } catch {
+          // Ignore sessionStorage availability issues
+        }
         setLiveCheckoutUrl({ gateway, url: hookData.checkoutUrl });
-        onNotify(`${gateway} session created! Click below to finish secure payment.`);
+        onNotify(`${gateway} session created! Click below to complete secure payment.`);
         return;
       }
 
       await purchaseCoinsInFirestore({
         uid: currentUser.uid,
-        coins: selectedPkg.coins,
-        priceLkr: selectedPkg.priceLkr,
-        priceUsd: selectedPkg.priceUsdNum,
+        coins: hookData.coins || selectedPkg.coins,
+        priceLkr: hookData.amountLkr || selectedPkg.priceLkr,
+        priceUsd: hookData.amountUsd || selectedPkg.priceUsdNum,
         gateway,
         platformFeePct: config.platformFeePct,
         payhereOrderId: hookData.orderId,
+        verifiedByGateway: Boolean(hookData.verifiedByGateway),
+        fulfillmentSignature: hookData.fulfillmentSignature,
       });
       window.dispatchEvent(new CustomEvent(WALLET_UPDATED_EVENT));
       onNotify(
-        `Credited ${selectedPkg.coins} Coins via ${gateway} (${hookData.orderId || 'verified'})!`
+        `Credited ${hookData.coins || selectedPkg.coins} Coins via ${gateway} (${hookData.orderId || 'verified'})!`
       );
       onClose();
     } catch {
@@ -223,7 +265,12 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-semibold text-[#A1A1AA]">Select Secure Checkout</p>
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[#A1A1AA]">
-              PayHere {ownerSettings.payhereSandbox ? 'Sandbox' : 'Live'}
+              PayHere{' '}
+              {!gatewaysStatus.payhereConfigured
+                ? 'Needs Secret'
+                : ownerSettings.payhereSandbox
+                ? 'Sandbox'
+                : 'Live'}
             </span>
           </div>
           <div className="grid grid-cols-1 gap-2">
@@ -252,7 +299,13 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
                 <CreditCard className="w-4 h-4 text-[#20D5EC]" />
                 <span>
                   Stripe (Visa / Mastercard){' '}
-                  {gatewaysStatus.stripeLiveConfigured ? '· Live' : ''}
+                  {gatewaysStatus.stripeLiveConfigured
+                    ? gatewaysStatus.stripeWebhookConfigured
+                      ? '· Live Verified'
+                      : '· Live Checkout'
+                    : gatewaysStatus.sandboxAllowed
+                    ? '· Sandbox Test'
+                    : '· Setup Needed'}
                 </span>
               </span>
               <span className="text-[#20D5EC]">{selectedPkg.priceUsd}</span>
@@ -268,7 +321,13 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
                 <Wallet className="w-4 h-4 text-[#38BDF8]" />
                 <span>
                   PayPal (Express Checkout){' '}
-                  {gatewaysStatus.paypalLiveConfigured ? '· Live' : ''}
+                  {gatewaysStatus.paypalLiveConfigured
+                    ? gatewaysStatus.paypalWebhookConfigured
+                      ? '· Live Verified'
+                      : '· Live Checkout'
+                    : gatewaysStatus.sandboxAllowed
+                    ? '· Sandbox Test'
+                    : '· Setup Needed'}
                 </span>
               </span>
               <span className="text-[#38BDF8] font-bold">{selectedPkg.priceUsd}</span>
@@ -282,7 +341,10 @@ export function RechargeModal({ currentUser, onClose, onNotify }: RechargeModalP
             >
               <span className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>Google Play / Apple In-App Purchase</span>
+                <span>
+                  Google Play / Apple In-App{' '}
+                  {gatewaysStatus.sandboxAllowed ? '· Sandbox Test' : '· Store Billing'}
+                </span>
               </span>
               <span className="text-emerald-400">{selectedPkg.priceUsd}</span>
             </button>

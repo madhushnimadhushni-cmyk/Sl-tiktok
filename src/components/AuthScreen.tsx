@@ -187,7 +187,7 @@ export function AuthScreen({ language, onChangeLanguage }: AuthScreenProps) {
       <header className="w-full max-w-7xl mx-auto px-6 py-5 flex items-center justify-between gap-8">
         <div className="flex items-center gap-2.5 shrink-0">
           <img
-            src="/pwa-192x192.png"
+            src="/pwa-192x192.png?v=3"
             alt="SL TIKTOK"
             referrerPolicy="no-referrer"
             className="w-9 h-9 rounded-xl object-cover border border-white/10"

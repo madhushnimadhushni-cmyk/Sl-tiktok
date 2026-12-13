@@ -95,12 +95,44 @@ function formatLkr(amount: number): string {
   })}`;
 }
 
+interface GatewayReadiness {
+  payhereReady: boolean;
+  payhereSandbox: boolean;
+  stripeReady: boolean;
+  stripeWebhookReady: boolean;
+  paypalReady: boolean;
+  paypalWebhookReady: boolean;
+  adsenseReady: boolean;
+  ownerEnvPinReady: boolean;
+  sandboxPaymentsAllowed: boolean;
+}
+
+interface OwnerSettlementRecord {
+  id: string;
+  amountLkr: number;
+  bankName: string;
+  branchName: string;
+  accountNumberMasked: string;
+  accountHolderName: string;
+  sourceGateway: 'PayHere' | 'Stripe' | 'PayPal' | 'Combined';
+  bankReference: string;
+  status: 'PROCESSING' | 'SETTLED_TO_BANK';
+  createdAt: number;
+  settledAt?: number;
+}
+
+interface ServerLedgerSummary {
+  totalCoinSalesLkr: number;
+  totalBoostRevenueLkr: number;
+  totalVerifiedBadgeLkr: number;
+  totalPayoutFeesLkr: number;
+}
+
 export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
   const [statusLoading, setStatusLoading] = useState(true);
   const [needsClaim, setNeedsClaim] = useState(false);
   const [pinEnvConfigured, setPinEnvConfigured] = useState(false);
   const [passwordEnvConfigured, setPasswordEnvConfigured] = useState(false);
-  const [defaultPinActive, setDefaultPinActive] = useState(false);
 
   // Ephemeral in-memory Owner Bearer token (never persisted to storage)
   const [ownerToken, setOwnerToken] = useState<string | null>(null);
@@ -134,6 +166,14 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
   const [savingVault, setSavingVault] = useState(false);
   const [payouts, setPayouts] = useState<PayoutRequest[]>([]);
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+  const [serverLedger, setServerLedger] = useState<ServerLedgerSummary | null>(null);
+  const [settlements, setSettlements] = useState<OwnerSettlementRecord[]>([]);
+  const [readiness, setReadiness] = useState<GatewayReadiness | null>(null);
+  const [settlementAmount, setSettlementAmount] = useState('');
+  const [settlementSource, setSettlementSource] =
+    useState<OwnerSettlementRecord['sourceGateway']>('PayHere');
+  const [settlementRef, setSettlementRef] = useState('');
+  const [submittingSettlement, setSubmittingSettlement] = useState(false);
   const [localOwnerTotalsTick, setLocalOwnerTotalsTick] = useState(0);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [videos, setVideos] = useState<VideoPost[]>([]);
@@ -149,7 +189,7 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
           envConfigured?: boolean;
           pinEnvConfigured?: boolean;
           passwordEnvConfigured?: boolean;
-          defaultPinActive?: boolean;
+          needsClaim?: boolean;
           defaultOwnerEmail?: string;
           claimed?: boolean;
           locked?: boolean;
@@ -158,12 +198,10 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
         }) => {
           setPinEnvConfigured(Boolean(data.pinEnvConfigured));
           setPasswordEnvConfigured(Boolean(data.passwordEnvConfigured));
-          setDefaultPinActive(Boolean(data.defaultPinActive));
           setNeedsClaim(
-            !data.envConfigured &&
-              !data.pinEnvConfigured &&
-              !data.defaultPinActive &&
-              !data.claimed
+            typeof data.needsClaim === 'boolean'
+              ? data.needsClaim
+              : !data.pinEnvConfigured && !data.claimed
           );
           if (data.defaultOwnerEmail) {
             setEmail(data.defaultOwnerEmail);
@@ -217,12 +255,86 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
       })
       .catch(() => {});
 
+    fetch('/api/admin/ledger', { headers })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            ledger?: ServerLedgerSummary & {
+              transactions?: Array<{
+                id: string;
+                orderId: string;
+                uid: string;
+                purpose: 'COIN_PURCHASE' | 'VIDEO_BOOST' | 'VERIFIED_BADGE';
+                coins: number;
+                amountUsd: number;
+                amountLkr: number;
+                gateway: string;
+                verifiedByGateway: boolean;
+                createdAt: number;
+              }>;
+            };
+            settlements?: OwnerSettlementRecord[];
+            readiness?: GatewayReadiness;
+          } | null
+        ) => {
+          if (data?.ledger) {
+            setServerLedger({
+              totalCoinSalesLkr: Number(data.ledger.totalCoinSalesLkr || 0),
+              totalBoostRevenueLkr: Number(data.ledger.totalBoostRevenueLkr || 0),
+              totalVerifiedBadgeLkr: Number(data.ledger.totalVerifiedBadgeLkr || 0),
+              totalPayoutFeesLkr: Number(data.ledger.totalPayoutFeesLkr || 0),
+            });
+            if (Array.isArray(data.ledger.transactions) && data.ledger.transactions.length > 0) {
+              const mappedServerTxs: WalletTransaction[] = data.ledger.transactions.map((stx) => ({
+                id: stx.orderId || stx.id,
+                userId: stx.uid,
+                targetUserId: stx.uid,
+                type: stx.purpose,
+                amountCoins: stx.coins,
+                amountDiamonds: 0,
+                amountUsd: stx.amountUsd,
+                platformFeeUsd: 0,
+                amountLkr: stx.amountLkr,
+                platformFeeLkr: 0,
+                gateway: stx.gateway,
+                payhereOrderId: stx.orderId,
+                verifiedByGateway: stx.verifiedByGateway,
+                description: `${stx.purpose.replace('_', ' ')} via ${stx.gateway} (${stx.verifiedByGateway ? 'Live Verified' : 'Sandbox'})`,
+                createdAt: null,
+              }));
+              setTransactions((prev) => {
+                const map = new Map<string, WalletTransaction>();
+                for (const tx of [...prev, ...mappedServerTxs]) {
+                  if (!map.has(tx.id)) map.set(tx.id, tx);
+                }
+                return Array.from(map.values());
+              });
+            }
+          }
+          if (Array.isArray(data?.settlements)) {
+            setSettlements(data.settlements);
+          }
+          if (data?.readiness) {
+            setReadiness(data.readiness);
+          }
+        }
+      )
+      .catch(() => {});
+
     const unsubs: Array<() => void> = [observePlatformConfig(setConfig)];
     const syncLocalLedger = () => {
       setLocalOwnerTotalsTick((n) => n + 1);
       if (!isOwnerFirebaseSignedIn) {
         setOwnerSettings(mergeOwnerSettingsWithLocal(DEFAULT_OWNER_SETTINGS_MAIN));
-        setTransactions(getLocalTransactions());
+        setTransactions((prev) => {
+          const localTxs = getLocalTransactions();
+          const map = new Map<string, WalletTransaction>();
+          for (const t of [...localTxs, ...prev]) {
+            if (!map.has(t.id)) map.set(t.id, t);
+          }
+          return Array.from(map.values());
+        });
         setPayouts((prev) => {
           const localList = getLocalPayoutRequests();
           const map = new Map<string, PayoutRequest>();
@@ -331,38 +443,72 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
     const platformAdRevenueLkr = Number((platformAdRevenueUsd * config.usdToLkrRate).toFixed(2));
 
     const pendingPayoutsCount = payouts.filter((p) => p.status === 'PENDING').length;
+    const payoutsReservedLkr = payouts
+      .filter((p) => p.status === 'PENDING' || p.status === 'PAID')
+      .reduce((acc, p) => acc + Number(p.amountLkr || 0), 0);
+    const settledToBankLkr = settlements.reduce((acc, s) => acc + Number(s.amountLkr || 0), 0);
+
+    const coinSalesFinal = Number(
+      Math.max(
+        ownerSettings.totalCoinSalesLkr,
+        coinSalesLkr,
+        serverLedger?.totalCoinSalesLkr || 0
+      ).toFixed(2)
+    );
+    const giftCommissionFinal = Number(
+      Math.max(ownerSettings.totalGiftCommissionLkr, giftCommissionLkr).toFixed(2)
+    );
+    const boostRevenueFinal = Number(
+      Math.max(
+        ownerSettings.totalBoostRevenueLkr,
+        boostRevenueLkr,
+        serverLedger?.totalBoostRevenueLkr || 0
+      ).toFixed(2)
+    );
+    const verifiedBadgeFinal = Number(
+      Math.max(
+        ownerSettings.totalVerifiedBadgeLkr,
+        verifiedBadgeLkr,
+        serverLedger?.totalVerifiedBadgeLkr || 0
+      ).toFixed(2)
+    );
+    const subscriptionRevenueFinal = Number(
+      Math.max(ownerSettings.totalSubscriptionRevenueLkr || 0, subscriptionRevenueLkr).toFixed(2)
+    );
+    const payoutFeesFinal = Number(
+      Math.max(ownerSettings.totalPayoutFeesLkr || 0, serverLedger?.totalPayoutFeesLkr || 0).toFixed(2)
+    );
+
+    const grossGatewayCashLkr = Number(
+      (coinSalesFinal + boostRevenueFinal + verifiedBadgeFinal).toFixed(2)
+    );
+    const availableForBankTransferLkr = Number(
+      Math.max(0, grossGatewayCashLkr - payoutsReservedLkr - settledToBankLkr).toFixed(2)
+    );
 
     return {
-      coinSalesLkr: Number(
-        Math.max(ownerSettings.totalCoinSalesLkr, coinSalesLkr).toFixed(2)
-      ),
-      giftCommissionLkr: Number(
-        Math.max(ownerSettings.totalGiftCommissionLkr, giftCommissionLkr).toFixed(2)
-      ),
-      boostRevenueLkr: Number(
-        Math.max(ownerSettings.totalBoostRevenueLkr, boostRevenueLkr).toFixed(2)
-      ),
-      verifiedBadgeLkr: Number(
-        Math.max(ownerSettings.totalVerifiedBadgeLkr, verifiedBadgeLkr).toFixed(2)
-      ),
-      subscriptionRevenueLkr: Number(
-        Math.max(ownerSettings.totalSubscriptionRevenueLkr || 0, subscriptionRevenueLkr).toFixed(2)
-      ),
-      payoutFeesLkr: Number((ownerSettings.totalPayoutFeesLkr || 0).toFixed(2)),
+      coinSalesLkr: coinSalesFinal,
+      giftCommissionLkr: giftCommissionFinal,
+      boostRevenueLkr: boostRevenueFinal,
+      verifiedBadgeLkr: verifiedBadgeFinal,
+      subscriptionRevenueLkr: subscriptionRevenueFinal,
+      payoutFeesLkr: payoutFeesFinal,
       platformAdRevenueLkr,
       totalPaidOutLkr: Number(totalPaidOutLkr.toFixed(2)),
+      payoutsReservedLkr: Number(payoutsReservedLkr.toFixed(2)),
+      settledToBankLkr: Number(settledToBankLkr.toFixed(2)),
+      grossGatewayCashLkr,
+      availableForBankTransferLkr,
       totalCoinsSold,
       pendingPayoutsCount,
     };
-  }, [transactions, videos, payouts, config, ownerSettings, localOwnerTotalsTick]);
+  }, [transactions, videos, payouts, settlements, serverLedger, config, ownerSettings, localOwnerTotalsTick]);
 
   const combinedOwnerRevenueLkr = Number(
     (
-      metrics.coinSalesLkr +
+      metrics.grossGatewayCashLkr +
       metrics.giftCommissionLkr +
       metrics.subscriptionRevenueLkr +
-      metrics.boostRevenueLkr +
-      metrics.verifiedBadgeLkr +
       metrics.payoutFeesLkr
     ).toFixed(2)
   );
@@ -400,7 +546,7 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
     const cleanedPin = pin.trim();
 
     try {
-      if (!defaultPinActive && cleanedEmail !== MASTER_OWNER_EMAIL) {
+      if (cleanedEmail !== MASTER_OWNER_EMAIL) {
         const fail = await registerLocalAttemptFailure();
         setAuthError(
           fail.locked
@@ -638,6 +784,74 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
     }
   };
 
+  const handleRecordBankSettlement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ownerToken) return;
+    if (!bankVault.accountNumber.trim() || !bankVault.accountHolderName.trim()) {
+      onNotify('Save and lock your Sri Lankan Bank Account first before recording transfers.');
+      return;
+    }
+    const amt = Number(settlementAmount || metrics.availableForBankTransferLkr);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      onNotify('Enter a valid LKR amount available for bank transfer.');
+      return;
+    }
+    setSubmittingSettlement(true);
+    try {
+      const res = await fetch('/api/admin/settlements', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({
+          amountLkr: amt,
+          sourceGateway: settlementSource,
+          bankReference: settlementRef.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        settlement?: OwnerSettlementRecord;
+        error?: string;
+      };
+      if (!res.ok || !data.settlement) {
+        onNotify(data.error || 'Unable to record bank settlement.');
+        return;
+      }
+      setSettlements((prev) => [data.settlement!, ...prev]);
+      setSettlementAmount('');
+      setSettlementRef('');
+      onNotify(
+        `Bank settlement batch ${data.settlement.bankReference} logged for LKR ${data.settlement.amountLkr.toLocaleString()}!`
+      );
+    } catch {
+      onNotify('Unable to reach server settlement ledger.');
+    } finally {
+      setSubmittingSettlement(false);
+    }
+  };
+
+  const handleMarkBankSettled = async (settlementId: string) => {
+    if (!ownerToken) return;
+    try {
+      const res = await fetch(`/api/admin/settlements/${settlementId}/settle`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        settlement?: OwnerSettlementRecord;
+      };
+      if (res.ok && data.settlement) {
+        setSettlements((prev) =>
+          prev.map((s) => (s.id === settlementId ? data.settlement! : s))
+        );
+        onNotify('Bank transfer marked SETTLED_TO_BANK.');
+      }
+    } catch {
+      onNotify('Unable to update bank settlement status.');
+    }
+  };
+
   const handleLock = () => {
     setOwnerToken(null);
     setVerifiedEmail(null);
@@ -715,8 +929,8 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
                       : 'Owner Admin & Bank Vault Unlock'}
                   </p>
                   <p>
-                    {defaultPinActive
-                      ? `Enter your 6-digit Owner PIN (default: 123456) to access platform earnings and Commercial Bank settings. (${attemptsRemaining} attempts remaining)`
+                    {needsClaim
+                      ? 'Create your private 6-digit Owner Security PIN (and optional password) to lock revenue, payouts, and Sri Lankan Bank Vault settings.'
                       : `Enter your 6-digit Owner Security PIN${passwordEnvConfigured ? ' and password' : ''}. (${attemptsRemaining} attempts remaining)`}
                   </p>
                 </div>
@@ -728,8 +942,8 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
                     <KeyRound className="w-3.5 h-3.5 text-amber-400" />
                     <span>6-Digit Owner Security PIN</span>
                   </span>
-                  {defaultPinActive && (
-                    <span className="text-[11px] font-bold text-amber-300">Default: 123456</span>
+                  {needsClaim && (
+                    <span className="text-[11px] font-semibold text-emerald-400">One-Time Setup</span>
                   )}
                 </label>
                 <PasswordInput
@@ -740,23 +954,23 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
                   required
                   value={pin}
                   onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder={defaultPinActive ? '123456' : '••••••'}
+                  placeholder={needsClaim ? 'Choose 6 digits' : '••••••'}
                   toggleAriaLabelShow="Show PIN"
                   toggleAriaLabelHide="Hide PIN"
                   className="w-full min-h-[46px] bg-black border border-amber-400/40 rounded-xl px-4 text-base text-white tracking-[0.45em] focus:outline-none focus:border-amber-400"
                 />
               </div>
 
-              {passwordEnvConfigured && (
+              {(passwordEnvConfigured || needsClaim) && (
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#A1A1AA]">
-                    Master Owner Password
+                    Master Owner Password {needsClaim ? '(Optional 6+ chars)' : ''}
                   </label>
                   <PasswordInput
-                    required={!pinEnvConfigured}
+                    required={!needsClaim && !pinEnvConfigured}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter Password"
+                    placeholder={needsClaim ? 'Optional vault password' : 'Enter Password'}
                     className="w-full min-h-[42px] bg-black border border-white/10 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-[#FE2C55]"
                   />
                 </div>
@@ -829,20 +1043,118 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
               {/* TAB 1: OWNER REVENUE STREAMS & SRI LANKAN BANK VAULT */}
               {activeTab === 'revenue' && (
                 <div className="space-y-4">
-                  <div className="bg-black border border-emerald-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-semibold text-[#A1A1AA]">
-                        Total Live Owner LKR Revenue
-                      </p>
-                      <p className="text-2xl font-extrabold text-emerald-400 tabular-nums mt-0.5">
-                        {formatLkr(combinedOwnerRevenueLkr)}
-                      </p>
+                  <div className="bg-black border border-emerald-500/30 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-[#A1A1AA]">
+                          Net Withdrawable Owner Bank Balance
+                        </p>
+                        <p className="text-2xl font-extrabold text-emerald-400 tabular-nums mt-0.5">
+                          {formatLkr(metrics.availableForBankTransferLkr)}
+                        </p>
+                      </div>
+                      <span className="px-3 py-1.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[11px] font-bold flex items-center gap-1.5 shrink-0">
+                        <TrendingUp className="w-3.5 h-3.5" />
+                        <span>Total Ledger: {formatLkr(combinedOwnerRevenueLkr)}</span>
+                      </span>
                     </div>
-                    <span className="px-3 py-1.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[11px] font-bold flex items-center gap-1.5 shrink-0">
-                      <TrendingUp className="w-3.5 h-3.5" />
-                      <span>All Revenue Streams</span>
-                    </span>
+                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-[11px]">
+                      <div>
+                        <p className="text-[#A1A1AA]">Gateway Cash In</p>
+                        <p className="font-bold text-white tabular-nums">
+                          {formatLkr(metrics.grossGatewayCashLkr)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#A1A1AA]">Creator Payouts</p>
+                        <p className="font-bold text-amber-300 tabular-nums">
+                          -{formatLkr(metrics.payoutsReservedLkr)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#A1A1AA]">Settled to Bank</p>
+                        <p className="font-bold text-[#20D5EC] tabular-nums">
+                          -{formatLkr(metrics.settledToBankLkr)}
+                        </p>
+                      </div>
+                    </div>
                   </div>
+
+                  {/* Gateway, Webhook & Ad Readiness Matrix */}
+                  {readiness && (
+                    <div className="bg-black border border-white/10 rounded-2xl p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-white">
+                          Real-Money Gateway &amp; AdSense Status
+                        </p>
+                        <span className="text-[10px] text-[#A1A1AA]">
+                          {readiness.sandboxPaymentsAllowed ? 'Sandbox Allowed' : 'Strict Live Only'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
+                        <div className="bg-[#121216] border border-white/10 rounded-lg p-2">
+                          <p className="text-[#A1A1AA]">PayHere LKR</p>
+                          <p
+                            className={`font-bold mt-0.5 ${
+                              readiness.payhereReady ? 'text-emerald-400' : 'text-amber-400'
+                            }`}
+                          >
+                            {readiness.payhereReady
+                              ? readiness.payhereSandbox
+                                ? 'Sandbox Ready'
+                                : 'Live Ready'
+                              : 'Secret Missing'}
+                          </p>
+                        </div>
+                        <div className="bg-[#121216] border border-white/10 rounded-lg p-2">
+                          <p className="text-[#A1A1AA]">Stripe + Webhook</p>
+                          <p
+                            className={`font-bold mt-0.5 ${
+                              readiness.stripeReady && readiness.stripeWebhookReady
+                                ? 'text-emerald-400'
+                                : readiness.stripeReady
+                                ? 'text-sky-400'
+                                : 'text-amber-400'
+                            }`}
+                          >
+                            {readiness.stripeReady
+                              ? readiness.stripeWebhookReady
+                                ? 'Live Verified'
+                                : 'Webhook Missing'
+                              : 'Keys Missing'}
+                          </p>
+                        </div>
+                        <div className="bg-[#121216] border border-white/10 rounded-lg p-2">
+                          <p className="text-[#A1A1AA]">PayPal + Webhook</p>
+                          <p
+                            className={`font-bold mt-0.5 ${
+                              readiness.paypalReady && readiness.paypalWebhookReady
+                                ? 'text-emerald-400'
+                                : readiness.paypalReady
+                                ? 'text-sky-400'
+                                : 'text-amber-400'
+                            }`}
+                          >
+                            {readiness.paypalReady
+                              ? readiness.paypalWebhookReady
+                                ? 'Live Verified'
+                                : 'Webhook Missing'
+                              : 'Keys Missing'}
+                          </p>
+                        </div>
+                        <div className="bg-[#121216] border border-white/10 rounded-lg p-2">
+                          <p className="text-[#A1A1AA]">Google AdSense</p>
+                          <p
+                            className={`font-bold mt-0.5 ${
+                              readiness.adsenseReady ? 'text-emerald-400' : 'text-amber-400'
+                            }`}
+                          >
+                            {readiness.adsenseReady ? 'Live Publisher' : 'Publisher ID Needed'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* All Platform Revenue Streams */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -1041,6 +1353,110 @@ export function OwnerAdminModal({ onClose, onNotify }: OwnerAdminModalProps) {
                           {savingVault ? 'Saving & Locking...' : 'Save & Lock Bank Account'}
                         </span>
                       </button>
+                    )}
+
+                    <p className="text-[10px] text-[#A1A1AA] leading-relaxed">
+                      Live Sri Lankan LKR payments collected via PayHere settle directly into your
+                      linked PayHere Merchant bank account. Stripe &amp; PayPal USD proceeds settle
+                      to your connected business bank/Payoneer account.
+                    </p>
+                  </form>
+
+                  {/* Owner Bank Settlement / Transfer Batch Tracker */}
+                  <form
+                    onSubmit={handleRecordBankSettlement}
+                    className="bg-black border border-emerald-500/25 rounded-2xl p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Landmark className="w-4 h-4 text-emerald-400" />
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                          Settle Earnings to Sri Lankan Bank
+                        </h3>
+                      </div>
+                      <span className="text-[11px] font-bold text-emerald-400 tabular-nums">
+                        Avail: {formatLkr(metrics.availableForBankTransferLkr)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        step="0.01"
+                        value={settlementAmount}
+                        onChange={(e) => setSettlementAmount(e.target.value)}
+                        placeholder={`LKR (${metrics.availableForBankTransferLkr})`}
+                        className="min-h-[40px] bg-[#121216] border border-white/10 rounded-xl px-3 text-xs text-white"
+                      />
+                      <select
+                        value={settlementSource}
+                        onChange={(e) =>
+                          setSettlementSource(
+                            e.target.value as OwnerSettlementRecord['sourceGateway']
+                          )
+                        }
+                        className="min-h-[40px] bg-[#121216] border border-white/10 rounded-xl px-3 text-xs text-white"
+                      >
+                        <option value="PayHere">PayHere LKR</option>
+                        <option value="Stripe">Stripe USD→LKR</option>
+                        <option value="PayPal">PayPal USD→LKR</option>
+                        <option value="Combined">Combined Pool</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={settlementRef}
+                        onChange={(e) => setSettlementRef(e.target.value)}
+                        placeholder="Bank Ref (Optional)"
+                        className="min-h-[40px] bg-[#121216] border border-white/10 rounded-xl px-3 text-xs text-white"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={
+                        submittingSettlement ||
+                        !bankVault.accountNumber.trim() ||
+                        metrics.availableForBankTransferLkr <= 0
+                      }
+                      className="w-full min-h-[40px] bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold rounded-xl cursor-pointer"
+                    >
+                      {submittingSettlement
+                        ? 'Recording Settlement...'
+                        : `Transfer to ${bankVault.bankName || 'Sri Lankan Bank'}`}
+                    </button>
+
+                    {settlements.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t border-white/10">
+                        {settlements.slice(0, 6).map((stl) => (
+                          <div
+                            key={stl.id}
+                            className="bg-[#121216] border border-white/10 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-white truncate">
+                                {formatLkr(stl.amountLkr)} · {stl.bankName} ({stl.accountNumberMasked})
+                              </p>
+                              <p className="text-[10px] text-[#A1A1AA]">
+                                {stl.sourceGateway} · Ref: {stl.bankReference}
+                              </p>
+                            </div>
+                            {stl.status === 'SETTLED_TO_BANK' ? (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold shrink-0">
+                                SETTLED
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkBankSettled(stl.id)}
+                                className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-emerald-600 text-amber-300 hover:text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                              >
+                                Mark Settled
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </form>
 

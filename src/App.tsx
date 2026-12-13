@@ -7,11 +7,14 @@ import {
   ensureUserProfile,
   observePlatformConfig,
   observeUserProfile,
+  purchaseCoinsInFirestore,
   updateUserLanguage,
 } from './services/firestoreService';
+import { WALLET_UPDATED_EVENT } from './services/monetizationService';
 import {
   clearLocalSessionUser,
   getLocalSessionUser,
+  getOrCreateGuestCreatorProfile,
   isLocalPreviewUid,
   LOCAL_AUTH_UPDATED_EVENT,
   signInWithLocalFallback,
@@ -21,6 +24,12 @@ import { TRANSLATIONS } from './i18n/translations';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthModal } from './components/AuthModal';
 import { GuestActionType, requiresAuthenticatedUser } from './utils/feedHelpers';
+import {
+  dispatchTopBackHandler,
+  getActiveBackHandlerCount,
+  subscribeBackLayerChanges,
+  syncHistorySentinel,
+} from './utils/backNavigation';
 import { useResolvedMediaUrl } from './hooks/useResolvedMediaUrl';
 import { VideoFeedScreen } from './components/VideoFeedScreen';
 import { DiscoverScreen } from './components/DiscoverScreen';
@@ -79,6 +88,21 @@ export default function App() {
   }>({ open: false, mode: 'signin', reason: null, pendingTab: null });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const maintenanceTapRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
+  const verifyingPaymentRef = useRef<string | null>(null);
+  const navBackStackRef = useRef<Array<{ tab: MainTab; selectedVideoId: string | null }>>([]);
+  const backExitTimeRef = useRef<number>(0);
+  const appStateRef = useRef({
+    activeTab: 'home' as MainTab,
+    selectedVideoId: null as string | null,
+    authModalOpen: false,
+    ownerAdminOpen: false,
+    creatorStudioOpen: false,
+    withdrawOpen: false,
+    rechargeOpen: false,
+    sideMenuOpen: false,
+    liveOpen: false,
+    searchPageOpen: false,
+  });
   const resolvedSidebarAvatar = useResolvedMediaUrl(currentUser?.avatarUrl);
 
   const t = TRANSLATIONS[language];
@@ -89,6 +113,61 @@ export default function App() {
       setToastMsg((curr) => (curr === msg ? null : curr));
     }, 2800);
   };
+
+  const pushNavSnapshot = (tab = activeTab, vidId = selectedVideoId) => {
+    const stack = navBackStackRef.current;
+    const top = stack[stack.length - 1];
+    if (!top || top.tab !== tab || top.selectedVideoId !== vidId) {
+      stack.push({ tab, selectedVideoId: vidId });
+      if (stack.length > 25) stack.shift();
+    }
+  };
+
+  const computeHasActiveLayer = () => {
+    const s = appStateRef.current;
+    return (
+      getActiveBackHandlerCount() > 0 ||
+      s.authModalOpen ||
+      s.ownerAdminOpen ||
+      s.creatorStudioOpen ||
+      s.withdrawOpen ||
+      s.rechargeOpen ||
+      s.sideMenuOpen ||
+      s.liveOpen ||
+      s.searchPageOpen ||
+      s.activeTab !== 'home' ||
+      s.selectedVideoId !== null ||
+      navBackStackRef.current.length > 0
+    );
+  };
+
+  appStateRef.current = {
+    activeTab,
+    selectedVideoId,
+    authModalOpen: authModalState.open,
+    ownerAdminOpen,
+    creatorStudioOpen,
+    withdrawOpen,
+    rechargeOpen,
+    sideMenuOpen,
+    liveOpen: Boolean(liveState),
+    searchPageOpen,
+  };
+
+  useEffect(() => {
+    syncHistorySentinel(computeHasActiveLayer());
+  }, [
+    activeTab,
+    selectedVideoId,
+    authModalState.open,
+    ownerAdminOpen,
+    creatorStudioOpen,
+    withdrawOpen,
+    rechargeOpen,
+    sideMenuOpen,
+    liveState,
+    searchPageOpen,
+  ]);
 
   const openAuthModal = (reason?: string, pendingTab: MainTab | null = null) => {
     setAuthModalState({
@@ -101,7 +180,6 @@ export default function App() {
 
   const handleSelectNavTab = (tabId: MainTab) => {
     const gatedTabAction: Partial<Record<MainTab, GuestActionType>> = {
-      create: 'upload',
       inbox: 'inbox',
       profile: 'profile',
       settings: 'profile',
@@ -109,13 +187,15 @@ export default function App() {
     const mappedAction = gatedTabAction[tabId];
     if (mappedAction && requiresAuthenticatedUser(Boolean(currentUser), mappedAction)) {
       const reasons: Record<string, string> = {
-        create: 'Sign in to record and upload videos',
         inbox: 'Sign in to view your notifications and messages',
         profile: 'Sign in to view your profile and saved videos',
         settings: 'Sign in to manage settings and privacy',
       };
       openAuthModal(reasons[tabId] || 'Sign in to continue', tabId);
       return;
+    }
+    if (tabId !== activeTab || (tabId === 'home' && selectedVideoId !== null)) {
+      pushNavSnapshot(activeTab, selectedVideoId);
     }
     if (tabId === 'home') setSelectedVideoId(null);
     if (tabId === 'friends') setDiscoverTag(null);
@@ -130,6 +210,7 @@ export default function App() {
     const targetTab = authModalState.pendingTab;
     setAuthModalState({ open: false, mode: 'signin', reason: null, pendingTab: null });
     if (targetTab) {
+      pushNavSnapshot(activeTab, selectedVideoId);
       if (targetTab === 'create') {
         setCreatePreset({ mode: 'camera', templateId: null, sound: null });
       }
@@ -140,10 +221,77 @@ export default function App() {
   useEffect(() => {
     initThemeOnBoot();
     const unsubConfig = observePlatformConfig(setPlatformConfig);
+    const unsubLayers = subscribeBackLayerChanges(() => {
+      syncHistorySentinel(computeHasActiveLayer());
+    });
 
     const handlePopState = () => {
       if (window.location.pathname === '/owner-vault') {
         setOwnerAdminOpen(true);
+        return;
+      }
+
+      if (dispatchTopBackHandler()) {
+        window.setTimeout(() => syncHistorySentinel(computeHasActiveLayer()), 0);
+        return;
+      }
+
+      const s = appStateRef.current;
+      if (s.authModalOpen) {
+        setAuthModalState((prev) => ({ ...prev, open: false, pendingTab: null }));
+        return;
+      }
+      if (s.ownerAdminOpen) {
+        setOwnerAdminOpen(false);
+        return;
+      }
+      if (s.creatorStudioOpen) {
+        setCreatorStudioOpen(false);
+        return;
+      }
+      if (s.withdrawOpen) {
+        setWithdrawOpen(false);
+        return;
+      }
+      if (s.rechargeOpen) {
+        setRechargeOpen(false);
+        return;
+      }
+      if (s.sideMenuOpen) {
+        setSideMenuOpen(false);
+        return;
+      }
+      if (s.liveOpen) {
+        setLiveState(null);
+        return;
+      }
+      if (s.searchPageOpen) {
+        setSearchPageOpen(false);
+        return;
+      }
+
+      const prevSnap = navBackStackRef.current.pop();
+      if (prevSnap) {
+        setSelectedVideoId(prevSnap.selectedVideoId);
+        setActiveTab(prevSnap.tab);
+        return;
+      }
+
+      if (s.activeTab !== 'home' || s.selectedVideoId !== null) {
+        setSelectedVideoId(null);
+        setActiveTab('home');
+        return;
+      }
+
+      const now = Date.now();
+      if (now - backExitTimeRef.current > 2200) {
+        backExitTimeRef.current = now;
+        try {
+          window.history.pushState({ slNav: true }, '');
+        } catch {
+          // Ignore
+        }
+        showToast(language === 'si' ? 'App එකෙන් පිටවීමට නැවත Back ඔබන්න' : 'Press Back again to exit SL TIKTOK');
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -198,12 +346,124 @@ export default function App() {
 
     return () => {
       unsubConfig();
+      unsubLayers();
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener(LOCAL_AUTH_UPDATED_EVENT, syncLocalSession);
       if (unsubProfile) unsubProfile();
       unsubAuth();
     };
   }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get('payment');
+    if (!paymentState) return;
+
+    if (paymentState === 'stripe_cancelled' || paymentState === 'paypal_cancelled') {
+      window.history.replaceState(null, '', window.location.pathname || '/');
+      showToast('Checkout was cancelled.');
+      return;
+    }
+
+    if (!currentUser) return;
+    const lockKey = `${paymentState}_${params.get('session_id') || params.get('token') || params.get('order') || ''}`;
+    if (verifyingPaymentRef.current === lockKey) return;
+    verifyingPaymentRef.current = lockKey;
+
+    (async () => {
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
+        if (idToken) headers.Authorization = `Bearer ${idToken}`;
+
+        let pendingOrderId = params.get('order') || '';
+        let pendingPaypalOrderId = params.get('token') || '';
+        try {
+          const rawPending = sessionStorage.getItem('sl_pending_checkout');
+          if (rawPending) {
+            const parsed = JSON.parse(rawPending) as {
+              orderId?: string;
+              paypalOrderId?: string;
+            };
+            if (!pendingOrderId && parsed.orderId) pendingOrderId = parsed.orderId;
+            if (!pendingPaypalOrderId && parsed.paypalOrderId) {
+              pendingPaypalOrderId = parsed.paypalOrderId;
+            }
+          }
+        } catch {
+          // Ignore sessionStorage error
+        }
+
+        let endpoint = '';
+        let payload: Record<string, string> = {};
+        if (paymentState === 'stripe_success') {
+          const sessionId = params.get('session_id') || '';
+          if (!sessionId) throw new Error('Missing Stripe checkout session reference.');
+          endpoint = '/api/payments/stripe/verify-session';
+          payload = { uid: currentUser.uid, sessionId, orderId: pendingOrderId };
+        } else if (paymentState === 'paypal_success') {
+          if (!pendingPaypalOrderId) throw new Error('Missing PayPal order token.');
+          endpoint = '/api/payments/paypal/capture';
+          payload = {
+            uid: currentUser.uid,
+            paypalOrderId: pendingPaypalOrderId,
+            orderId: pendingOrderId,
+          };
+        } else {
+          return;
+        }
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          order?: {
+            orderId: string;
+            coins: number;
+            amountUsd: number;
+            amountLkr: number;
+            gateway: string;
+            verifiedByGateway: boolean;
+            fulfillmentSignature?: string;
+          };
+        };
+
+        if (!res.ok || !data.ok || !data.order?.fulfillmentSignature) {
+          throw new Error(data.error || 'Unable to verify payment settlement.');
+        }
+
+        await purchaseCoinsInFirestore({
+          uid: currentUser.uid,
+          coins: data.order.coins,
+          priceLkr: data.order.amountLkr,
+          priceUsd: data.order.amountUsd,
+          gateway: data.order.gateway,
+          platformFeePct: platformConfig.platformFeePct,
+          payhereOrderId: data.order.orderId,
+          verifiedByGateway: Boolean(data.order.verifiedByGateway),
+          fulfillmentSignature: data.order.fulfillmentSignature,
+        });
+        window.dispatchEvent(new CustomEvent(WALLET_UPDATED_EVENT));
+        try {
+          sessionStorage.removeItem('sl_pending_checkout');
+        } catch {
+          // Ignore
+        }
+        window.history.replaceState(null, '', window.location.pathname || '/');
+        showToast(
+          `Verified! Credited ${data.order.coins} Coins (LKR ${data.order.amountLkr.toLocaleString()}) via ${data.order.gateway}.`
+        );
+      } catch (err) {
+        window.history.replaceState(null, '', window.location.pathname || '/');
+        showToast(err instanceof Error ? err.message : 'Payment verification failed.');
+      }
+    })();
+  }, [authReady, currentUser?.uid, platformConfig.platformFeePct]);
 
   const handleChangeLanguage = (nextLang: LanguageCode) => {
     setLanguage(nextLang);
@@ -222,10 +482,7 @@ export default function App() {
   };
 
   const handleTryTemplate = (post: VideoPost) => {
-    if (!currentUser) {
-      openAuthModal('Sign in to create videos with templates', 'create');
-      return;
-    }
+    pushNavSnapshot(activeTab, selectedVideoId);
     setCreatePreset({
       mode: 'templates',
       templateId: post.templateId || null,
@@ -464,7 +721,7 @@ export default function App() {
               className="flex items-center gap-2.5 font-display text-xl font-extrabold tracking-tight text-white text-left cursor-pointer whitespace-nowrap"
             >
               <img
-                src="/pwa-192x192.png"
+                src="/pwa-192x192.png?v=3"
                 alt="SL TIKTOK"
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-lg object-cover border border-white/10 shrink-0"
@@ -559,10 +816,7 @@ export default function App() {
               injectedPosts={recentlyPublishedPosts}
               onNotify={showToast}
               onNavigateCreate={() => {
-                if (!currentUser) {
-                  openAuthModal('Sign in to record and upload videos', 'create');
-                  return;
-                }
+                pushNavSnapshot(activeTab, selectedVideoId);
                 setCreatePreset({ mode: 'camera', templateId: null, sound: null });
                 setActiveTab('create');
               }}
@@ -576,10 +830,7 @@ export default function App() {
               }}
               onTryTemplate={handleTryTemplate}
               onUseSound={(track) => {
-                if (!currentUser) {
-                  openAuthModal('Sign in to create videos with this sound', 'create');
-                  return;
-                }
+                pushNavSnapshot(activeTab, selectedVideoId);
                 setCreatePreset({ mode: 'camera', templateId: null, sound: track });
                 setActiveTab('create');
               }}
@@ -602,6 +853,7 @@ export default function App() {
                   openAuthModal('Sign in to message creators', 'inbox');
                   return;
                 }
+                pushNavSnapshot(activeTab, selectedVideoId);
                 setChatTargetUser(user);
                 setActiveTab('inbox');
               }}
@@ -626,10 +878,12 @@ export default function App() {
                   openAuthModal('Sign in to message creators', 'inbox');
                   return;
                 }
+                pushNavSnapshot(activeTab, selectedVideoId);
                 setChatTargetUser(user);
                 setActiveTab('inbox');
               }}
               onOpenReel={(videoId) => {
+                pushNavSnapshot(activeTab, selectedVideoId);
                 setSelectedVideoId(videoId);
                 setActiveTab('home');
               }}
@@ -638,9 +892,9 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'create' && currentUser && (
+          {activeTab === 'create' && (
             <CreateVideoScreen
-              currentUser={currentUser}
+              currentUser={currentUser || getOrCreateGuestCreatorProfile()}
               language={language}
               initialMode={createPreset.mode}
               initialTemplateId={createPreset.templateId}
@@ -650,10 +904,19 @@ export default function App() {
                   createdPost,
                   ...prev.filter((p) => p.id !== createdPost.id),
                 ]);
+                navBackStackRef.current = [];
                 setSelectedVideoId(createdPost.id);
-                setActiveTab(vis === 'PRIVATE' ? 'profile' : 'home');
+                setActiveTab(vis === 'PRIVATE' && currentUser ? 'profile' : 'home');
               }}
-              onBack={() => setActiveTab('home')}
+              onBack={() => {
+                const prevSnap = navBackStackRef.current.pop();
+                if (prevSnap) {
+                  setSelectedVideoId(prevSnap.selectedVideoId);
+                  setActiveTab(prevSnap.tab);
+                } else {
+                  setActiveTab('home');
+                }
+              }}
               onNotify={showToast}
             />
           )}
@@ -664,6 +927,7 @@ export default function App() {
               language={language}
               initialChatUser={chatTargetUser}
               onOpenReel={(videoId) => {
+                pushNavSnapshot(activeTab, selectedVideoId);
                 setSelectedVideoId(videoId);
                 setActiveTab('home');
               }}
@@ -679,18 +943,24 @@ export default function App() {
               onOpenSideMenu={() => setSideMenuOpen(true)}
               onOpenCreatorStudio={() => setCreatorStudioOpen(true)}
               onOpenReel={(videoId) => {
+                pushNavSnapshot(activeTab, selectedVideoId);
                 setSelectedVideoId(videoId);
                 setActiveTab('home');
               }}
               onNavigateUpload={() => {
+                pushNavSnapshot(activeTab, selectedVideoId);
                 setCreatePreset({ mode: 'camera', templateId: null, sound: null });
                 setActiveTab('create');
               }}
               onNavigateFriends={() => {
+                pushNavSnapshot(activeTab, selectedVideoId);
                 setDiscoverTag(null);
                 setActiveTab('friends');
               }}
-              onNavigateInbox={() => setActiveTab('inbox')}
+              onNavigateInbox={() => {
+                pushNavSnapshot(activeTab, selectedVideoId);
+                setActiveTab('inbox');
+              }}
               onNotify={showToast}
             />
           )}
@@ -704,8 +974,14 @@ export default function App() {
               onOpenOwnerAdmin={() => setOwnerAdminOpen(true)}
               onSignOut={handleSignOut}
               onBack={() => {
-                setSelectedVideoId(null);
-                setActiveTab('home');
+                const prevSnap = navBackStackRef.current.pop();
+                if (prevSnap) {
+                  setSelectedVideoId(prevSnap.selectedVideoId);
+                  setActiveTab(prevSnap.tab);
+                } else {
+                  setSelectedVideoId(null);
+                  setActiveTab('home');
+                }
               }}
               onNotify={showToast}
             />
@@ -816,7 +1092,17 @@ export default function App() {
             initialQuery={searchInitialQuery}
             onClose={() => setSearchPageOpen(false)}
             onOpenReel={(videoId) => {
+              pushNavSnapshot(activeTab, selectedVideoId);
               setSelectedVideoId(videoId);
+              setActiveTab('home');
+            }}
+            onOpenExternalVideo={(extPost) => {
+              pushNavSnapshot(activeTab, selectedVideoId);
+              setRecentlyPublishedPosts((prev) => [
+                extPost,
+                ...prev.filter((p) => p.id !== extPost.id),
+              ]);
+              setSelectedVideoId(extPost.id);
               setActiveTab('home');
             }}
             onJoinLive={(roomId, isHost) => {
@@ -831,6 +1117,7 @@ export default function App() {
                 openAuthModal('Sign in to send messages', 'inbox');
                 return;
               }
+              pushNavSnapshot(activeTab, selectedVideoId);
               setChatTargetUser(user);
               setActiveTab('inbox');
             }}

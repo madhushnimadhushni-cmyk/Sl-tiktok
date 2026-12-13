@@ -84,6 +84,7 @@ import {
 import { mergeFeedVideosPreservingExisting } from '../utils/feedHelpers';
 import { resolveIdbUrl } from '../services/indexedDbService';
 import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
+import { useBackHandler } from '../utils/backNavigation';
 
 interface VideoFeedScreenProps {
   currentUser: UserProfile | null;
@@ -148,6 +149,15 @@ export function VideoFeedScreen({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewedRef = useRef<Set<string>>(new Set());
+
+  useBackHandler(Boolean(reportVideoId), () => setReportVideoId(null), 55);
+  useBackHandler(rechargeOpen, () => setRechargeOpen(false), 55);
+  useBackHandler(Boolean(commentVideoId), () => setCommentVideoId(null), 50);
+  useBackHandler(Boolean(shareSheetPost), () => setShareSheetPost(null), 50);
+  useBackHandler(Boolean(giftVideoPost), () => setGiftVideoPost(null), 50);
+  useBackHandler(Boolean(profileModalPost), () => setProfileModalPost(null), 45);
+  useBackHandler(Boolean(soundModalPost), () => setSoundModalPost(null), 45);
+  useBackHandler(topSearch.trim().length > 0, () => setTopSearch(''), 20);
 
   useEffect(() => {
     return observePlatformConfig((cfg) => setAdsGlobalEnabled(cfg.adsGlobalEnabled));
@@ -445,10 +455,6 @@ export function VideoFeedScreen({
   };
 
   const handleShare = (post: VideoPost) => {
-    if (!currentUser) {
-      onRequireAuth('Sign in to share and repost videos');
-      return;
-    }
     setShareSentFriendIds(new Set());
     setShareSheetPost(post);
   };
@@ -822,6 +828,35 @@ export function VideoFeedScreen({
                 <ChevronDown className="w-4 h-4 text-[#A1A1AA] -rotate-90" />
               </button>
 
+              {shareSheetPost.videoUrl && !shareSheetPost.videoUrl.startsWith('reel://') && (
+                <a
+                  href={
+                    shareSheetPost.videoUrl.startsWith('https://')
+                      ? `/api/tiktok/stream?url=${encodeURIComponent(shareSheetPost.videoUrl)}&download=1&filename=${encodeURIComponent(`sltiktok_${shareSheetPost.creatorUsername}_${shareSheetPost.id}.mp4`)}`
+                      : shareSheetPost.videoUrl.startsWith('/api/tiktok/stream')
+                      ? `${shareSheetPost.videoUrl}${shareSheetPost.videoUrl.includes('?') ? '&' : '?'}download=1&filename=${encodeURIComponent(`sltiktok_${shareSheetPost.creatorUsername}_${shareSheetPost.id}.mp4`)}`
+                      : shareSheetPost.videoUrl
+                  }
+                  download={`sltiktok_${shareSheetPost.creatorUsername}_${shareSheetPost.id}.mp4`}
+                  onClick={() => {
+                    onNotify('Downloading video...');
+                    setShareSheetPost(null);
+                  }}
+                  className="w-full bg-[#24242B] hover:bg-[#2E2E37] border border-white/10 rounded-2xl p-3.5 flex items-center justify-between transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full bg-[#20D5EC] text-black flex items-center justify-center shrink-0">
+                      <Download className="w-5 h-5" />
+                    </div>
+                    <div className="text-left">
+                      <p className="text-sm font-bold text-white">Download Video (MP4)</p>
+                      <p className="text-[11px] text-[#A1A1AA]">Save directly to your device</p>
+                    </div>
+                  </div>
+                  <ChevronDown className="w-4 h-4 text-[#A1A1AA] -rotate-90" />
+                </a>
+              )}
+
               {/* Share Options Row: Copy Link + External Apps */}
               <div className="grid grid-cols-5 gap-2 pt-1">
                 <button
@@ -1120,6 +1155,10 @@ function ReelCard({
   const longPressTriggeredRef = useRef(false);
   const lastTapRef = useRef<{ time: number; timeoutId: number | null }>({ time: 0, timeoutId: null });
 
+  useBackHandler(speedPickerOpen, () => setSpeedPickerOpen(false), 60);
+  useBackHandler(longPressMenuOpen, () => setLongPressMenuOpen(false), 55);
+  useBackHandler(clearDisplay, () => setClearDisplay(false), 40);
+
   const cancelLongPress = () => {
     if (longPressTimerRef.current) {
       window.clearTimeout(longPressTimerRef.current);
@@ -1249,9 +1288,15 @@ function ReelCard({
     const ext = isVideoFile ? 'mp4' : 'jpg';
     const filename = `sltiktok_${post.creatorUsername}_${post.id}.${ext}`;
 
+    const fetchableUrl = targetUrl.startsWith('/api/tiktok/stream')
+      ? `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}download=1&filename=${encodeURIComponent(filename)}`
+      : targetUrl.startsWith('https://')
+      ? `/api/tiktok/stream?url=${encodeURIComponent(targetUrl)}&download=1&filename=${encodeURIComponent(filename)}`
+      : targetUrl;
+
     onNotify('Starting download...');
     try {
-      const response = await fetch(targetUrl);
+      const response = await fetch(fetchableUrl);
       if (!response.ok) throw new Error('Fetch failed');
       const blob = await response.blob();
       const sizeMb = blob.size / (1024 * 1024);
@@ -1269,7 +1314,7 @@ function ReelCard({
       onNotify('Video saved to your device!');
     } catch {
       const a = document.createElement('a');
-      a.href = targetUrl;
+      a.href = fetchableUrl;
       a.download = filename;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';

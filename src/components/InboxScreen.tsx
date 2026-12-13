@@ -58,6 +58,7 @@ import {
 } from '../services/indexedDbService';
 import { InboxChatView } from './InboxChatView';
 import { InboxNotifListModal } from './InboxNotifListModal';
+import { useBackHandler } from '../utils/backNavigation';
 
 interface InboxScreenProps {
   currentUser: UserProfile;
@@ -118,6 +119,20 @@ export function InboxScreen({
   const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(null);
   const [wallpaperMenuOpen, setWallpaperMenuOpen] = useState(false);
   const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
+
+  useBackHandler(Boolean(activeStoryPreview), () => setActiveStoryPreview(null), 55);
+  useBackHandler(wallpaperMenuOpen, () => setWallpaperMenuOpen(false), 50);
+  useBackHandler(composeOpen, () => setComposeOpen(false), 50);
+  useBackHandler(Boolean(activeNotifCategory), () => setActiveNotifCategory(null), 45);
+  useBackHandler(Boolean(activePeerUid), () => setActivePeerUid(null), 35);
+  useBackHandler(
+    searchOpen,
+    () => {
+      setSearchOpen(false);
+      setSearchQuery('');
+    },
+    30
+  );
 
   useEffect(() => {
     let active = true;

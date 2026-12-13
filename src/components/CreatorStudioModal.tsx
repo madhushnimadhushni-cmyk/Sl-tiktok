@@ -187,6 +187,8 @@ export function CreatorStudioModal({ currentUser, onClose, onNotify }: CreatorSt
     const orderId = `BST_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
     try {
       await startPayHereCheckout({
+        uid: currentUser.uid,
+        purpose: 'VIDEO_BOOST',
         merchantId: ownerSettings.payhereMerchantId,
         sandbox: ownerSettings.payhereSandbox,
         orderId,
@@ -194,14 +196,16 @@ export function CreatorStudioModal({ currentUser, onClose, onNotify }: CreatorSt
         amountLkr: tier.priceLkr,
         customerName: currentUser.displayName || currentUser.username,
         customerEmail: auth.currentUser?.email || 'creator@sltiktok.lk',
-        onCompleted: async (completedOrderId) => {
+        onCompleted: async (completedOrderId, receipt) => {
           await boostVideoWithPayHereInFirestore({
             uid: currentUser.uid,
             videoId: targetVideo.id,
             tierLabel: tier.label,
             priceLkr: tier.priceLkr,
             usdToLkrRate: rates.usdToLkrRate,
-            payhereOrderId: completedOrderId,
+            payhereOrderId: receipt?.orderId || completedOrderId,
+            verifiedByGateway: Boolean(receipt?.verifiedByGateway),
+            fulfillmentSignature: receipt?.fulfillmentSignature,
           });
           setPayhereBusy(false);
           onNotify(`Video boosted to Featured Feed (${tier.label})!`);
@@ -230,6 +234,8 @@ export function CreatorStudioModal({ currentUser, onClose, onNotify }: CreatorSt
     const orderId = `VRF_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
     try {
       await startPayHereCheckout({
+        uid: currentUser.uid,
+        purpose: 'VERIFIED_BADGE',
         merchantId: ownerSettings.payhereMerchantId,
         sandbox: ownerSettings.payhereSandbox,
         orderId,
@@ -237,13 +243,15 @@ export function CreatorStudioModal({ currentUser, onClose, onNotify }: CreatorSt
         amountLkr: VERIFIED_BADGE_PRICE_LKR,
         customerName: currentUser.displayName || currentUser.username,
         customerEmail: auth.currentUser?.email || 'creator@sltiktok.lk',
-        onCompleted: async (completedOrderId) => {
+        onCompleted: async (completedOrderId, receipt) => {
           await activateVerifiedBadgeWithPayHereInFirestore({
             uid: currentUser.uid,
             planLabel: 'Monthly Verified Badge',
             priceLkr: VERIFIED_BADGE_PRICE_LKR,
             usdToLkrRate: rates.usdToLkrRate,
-            payhereOrderId: completedOrderId,
+            payhereOrderId: receipt?.orderId || completedOrderId,
+            verifiedByGateway: Boolean(receipt?.verifiedByGateway),
+            fulfillmentSignature: receipt?.fulfillmentSignature,
           });
           setPayhereBusy(false);
           onNotify('Congratulations! Your Verified Blue Badge is now active.');

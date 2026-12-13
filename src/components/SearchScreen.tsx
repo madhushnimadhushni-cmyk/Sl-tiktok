@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BadgeCheck,
   ChevronDown,
   ChevronUp,
   Clock,
+  Download,
+  ExternalLink,
+  Flame,
   MessageSquare,
   Music,
   Pause,
@@ -23,12 +27,77 @@ import {
   toggleFollowCreator,
 } from '../services/firestoreService';
 import { LiveRoom, MusicTrack, UserProfile, VideoPost } from '../types';
+import { useBackHandler } from '../utils/backNavigation';
+
+interface TikTokSearchVideo {
+  id: string;
+  title: string;
+  coverUrl: string;
+  playUrl: string;
+  hdPlayUrl: string;
+  durationSec: number;
+  viewsCount: number;
+  likesCount: number;
+  commentsCount: number;
+  sharesCount: number;
+  musicTitle: string;
+  musicUrl: string;
+  authorId: string;
+  authorUsername: string;
+  authorDisplayName: string;
+  authorAvatarUrl: string;
+  tiktokWebUrl: string;
+}
+
+interface TikTokSearchUser {
+  uid: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string;
+  bio: string;
+  verified: boolean;
+  followersCount: number;
+  likesCount: number;
+  videoCount: number;
+  tiktokProfileUrl: string;
+}
+
+function formatCompactCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+function toExternalVideoPost(tv: TikTokSearchVideo): VideoPost {
+  const bestStream = tv.hdPlayUrl || tv.playUrl;
+  return {
+    id: `tt_${tv.id}`,
+    creatorId: `tt_${tv.authorId}`,
+    creatorUsername: tv.authorUsername || 'tiktok_creator',
+    creatorAvatarUrl: tv.authorAvatarUrl || STARTER_VISUALS.avatar,
+    videoUrl: `/api/tiktok/stream?url=${encodeURIComponent(bestStream)}`,
+    thumbnailUrl: tv.coverUrl || STARTER_VISUALS.colombo,
+    caption: tv.title || `TikTok clip by @${tv.authorUsername}`,
+    hashtags: ['tiktok'],
+    soundTitle: tv.musicTitle || `Original Sound - @${tv.authorUsername}`,
+    durationMs: Math.max(1000, (tv.durationSec || 15) * 1000),
+    viewsCount: tv.viewsCount || 0,
+    likesCount: tv.likesCount || 0,
+    dislikesCount: 0,
+    commentsCount: tv.commentsCount || 0,
+    savesCount: 0,
+    visibility: 'PUBLIC',
+    status: 'ACTIVE',
+    createdAt: null,
+  };
+}
 
 interface SearchScreenProps {
   currentUser: UserProfile | null;
   initialQuery?: string;
   onClose: () => void;
   onOpenReel: (videoId: string) => void;
+  onOpenExternalVideo?: (post: VideoPost) => void;
   onJoinLive: (roomId: string, isHost: boolean) => void;
   onStartChat: (user: UserProfile) => void;
   onRequireAuth: (reason?: string) => void;
@@ -110,6 +179,7 @@ export function SearchScreen({
   initialQuery = '',
   onClose,
   onOpenReel,
+  onOpenExternalVideo,
   onJoinLive,
   onStartChat,
   onRequireAuth,
@@ -119,7 +189,7 @@ export function SearchScreen({
 
   const [queryText, setQueryText] = useState(initialQuery);
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery.trim());
-  const [resultTab, setResultTab] = useState<'top' | 'videos' | 'users' | 'sounds'>('top');
+  const [resultTab, setResultTab] = useState<'top' | 'tiktok' | 'videos' | 'users' | 'sounds'>('top');
 
   const [history, setHistory] = useState<string[]>(() => {
     try {
@@ -143,11 +213,27 @@ export function SearchScreen({
   const [matchedVideos, setMatchedVideos] = useState<VideoPost[]>([]);
   const [matchedUsers, setMatchedUsers] = useState<UserProfile[]>([]);
   const [matchedSounds, setMatchedSounds] = useState<MusicTrack[]>([]);
+  const [tiktokVideos, setTiktokVideos] = useState<TikTokSearchVideo[]>([]);
+  const [tiktokUsers, setTiktokUsers] = useState<TikTokSearchUser[]>([]);
+  const [trendingTikToks, setTrendingTikToks] = useState<TikTokSearchVideo[]>([]);
   const [liveRooms, setLiveRooms] = useState<LivePreviewCard[]>(FALLBACK_LIVE_ROOMS);
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
 
   const [playingSoundId, setPlayingSoundId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useBackHandler(
+    submittedQuery.length > 0,
+    () => {
+      setSubmittedQuery('');
+      setQueryText('');
+    },
+    45
+  );
+  useBackHandler(true, () => {
+    audioRef.current?.pause();
+    onClose();
+  }, 35);
 
   useEffect(() => {
     localStorage.setItem(historyKey, JSON.stringify(history));
@@ -158,10 +244,16 @@ export function SearchScreen({
     Promise.all([
       fetchActiveLiveRooms(),
       currentUser ? getUserFollowingIds(currentUser.uid) : Promise.resolve(new Set<string>()),
+      fetch('/api/tiktok/trending')
+        .then((r) => (r.ok ? r.json() : { videos: [] }))
+        .catch(() => ({ videos: [] })),
     ])
-      .then(([rooms, following]) => {
+      .then(([rooms, following, ttTrending]) => {
         if (!mounted) return;
         setFollowingIds(following);
+        if (Array.isArray(ttTrending?.videos)) {
+          setTrendingTikToks(ttTrending.videos);
+        }
         if (rooms.length > 0) {
           const mapped: LivePreviewCard[] = rooms.map((r: LiveRoom, i: number) => ({
             id: r.id,
@@ -199,7 +291,10 @@ export function SearchScreen({
     setHistory((prev) => prev.filter((item) => item !== term));
   };
 
-  const executeSearch = async (rawTerm: string, preferredTab?: 'top' | 'videos' | 'users' | 'sounds') => {
+  const executeSearch = async (
+    rawTerm: string,
+    preferredTab?: 'top' | 'tiktok' | 'videos' | 'users' | 'sounds'
+  ) => {
     const term = rawTerm.trim();
     if (!term) {
       setSubmittedQuery('');
@@ -213,12 +308,15 @@ export function SearchScreen({
 
     try {
       const clean = term.toLowerCase().replace(/^[#@]/, '');
-      const [searchRes, feedVideos, itunesRes] = await Promise.all([
+      const [searchRes, feedVideos, itunesRes, tiktokRes] = await Promise.all([
         searchCreatorsAndTags(term).catch(() => ({ users: [] as UserProfile[], videos: [] as VideoPost[] })),
         fetchForYouFeed(40).catch(() => [] as VideoPost[]),
         fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&limit=10`)
           .then((r) => (r.ok ? r.json() : { results: [] }))
           .catch(() => ({ results: [] })),
+        fetch(`/api/tiktok/search?q=${encodeURIComponent(term)}`)
+          .then((r) => (r.ok ? r.json() : { videos: [], users: [] }))
+          .catch(() => ({ videos: [], users: [] })),
       ]);
 
       const localFeedMatches = feedVideos.filter(
@@ -239,6 +337,9 @@ export function SearchScreen({
       searchRes.users.forEach((u) => uniqueUsersMap.set(u.uid, u));
       setMatchedUsers(Array.from(uniqueUsersMap.values()));
 
+      setTiktokVideos(Array.isArray(tiktokRes?.videos) ? tiktokRes.videos : []);
+      setTiktokUsers(Array.isArray(tiktokRes?.users) ? tiktokRes.users : []);
+
       const tracks: MusicTrack[] = Array.isArray(itunesRes?.results)
         ? itunesRes.results
             .filter((item: Record<string, unknown>) => Boolean(item.previewUrl))
@@ -255,6 +356,31 @@ export function SearchScreen({
     } finally {
       setLoadingResults(false);
     }
+  };
+
+  const handleOpenTikTokClip = (tv: TikTokSearchVideo) => {
+    audioRef.current?.pause();
+    const post = toExternalVideoPost(tv);
+    onClose();
+    if (onOpenExternalVideo) {
+      onOpenExternalVideo(post);
+    } else {
+      onOpenReel(post.id);
+    }
+  };
+
+  const handleDownloadTikTokClip = (tv: TikTokSearchVideo, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const bestUrl = tv.hdPlayUrl || tv.playUrl;
+    const filename = `tiktok_${tv.authorUsername}_${tv.id}.mp4`;
+    const downloadUrl = `/api/tiktok/stream?url=${encodeURIComponent(bestUrl)}&download=1&filename=${encodeURIComponent(filename)}`;
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    onNotify(`Downloading @${tv.authorUsername} video...`);
   };
 
   useEffect(() => {
@@ -305,10 +431,15 @@ export function SearchScreen({
     <div className="fixed inset-0 z-50 bg-[#000000] text-white flex flex-col overflow-hidden">
       {/* 1. Top Search Bar */}
       <header className="px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 border-b border-white/10 flex items-center gap-2.5 bg-[#000000]">
-        {/* Left: Back arrow button */}
+        {/* Left: Back arrow button (steps back from results to landing, then closes) */}
         <button
           type="button"
           onClick={() => {
+            if (submittedQuery) {
+              setSubmittedQuery('');
+              setQueryText('');
+              return;
+            }
             audioRef.current?.pause();
             onClose();
           }}
@@ -336,7 +467,7 @@ export function SearchScreen({
               setQueryText(val);
               if (!val.trim()) setSubmittedQuery('');
             }}
-            placeholder="Search videos, sounds, or users..."
+            placeholder="Search SL & TikTok videos, people, or paste link..."
             className="flex-1 bg-transparent text-sm text-white placeholder:text-[#A1A1AA] focus:outline-none min-w-0"
           />
           {queryText && (
@@ -373,8 +504,9 @@ export function SearchScreen({
             <div className="flex items-center gap-2 border-b border-white/10 pb-2 overflow-x-auto no-scrollbar">
               {[
                 { id: 'top', label: 'Top' },
-                { id: 'videos', label: `Videos (${matchedVideos.length})` },
-                { id: 'users', label: `Users (${matchedUsers.length})` },
+                { id: 'tiktok', label: `TikTok (${tiktokVideos.length + tiktokUsers.length})` },
+                { id: 'videos', label: `Videos (${matchedVideos.length + tiktokVideos.length})` },
+                { id: 'users', label: `People (${matchedUsers.length + tiktokUsers.length})` },
                 { id: 'sounds', label: `Sounds (${matchedSounds.length})` },
               ].map((tab) => (
                 <button
@@ -395,14 +527,142 @@ export function SearchScreen({
             {loadingResults ? (
               <div className="py-16 flex flex-col items-center gap-3">
                 <div className="w-7 h-7 rounded-full border-2 border-[#fe2c55] border-t-transparent animate-spin" />
-                <p className="text-xs text-[#A1A1AA]">Searching SL TIKTOK...</p>
+                <p className="text-xs text-[#A1A1AA]">Searching SL TIKTOK &amp; Original TikTok...</p>
               </div>
             ) : (
               <div className="space-y-6 pb-8">
-                {/* Users Matches */}
+                {/* Original TikTok People / Creators */}
+                {(resultTab === 'top' || resultTab === 'tiktok' || resultTab === 'users') &&
+                  tiktokUsers.length > 0 && (
+                    <section className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#20D5EC]">
+                          Original TikTok People
+                        </h3>
+                        <span className="text-[11px] text-[#A1A1AA]">{tiktokUsers.length} creators</span>
+                      </div>
+                      <div className="space-y-2.5">
+                        {tiktokUsers.map((tu) => (
+                          <div
+                            key={tu.uid}
+                            className="bg-[#121216] border border-white/10 rounded-xl p-3 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <img
+                                src={tu.avatarUrl || STARTER_VISUALS.avatar}
+                                alt={tu.username}
+                                referrerPolicy="no-referrer"
+                                className="w-11 h-11 rounded-full object-cover bg-zinc-800 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold text-white truncate flex items-center gap-1">
+                                  <span className="truncate">{tu.displayName}</span>
+                                  {tu.verified && (
+                                    <BadgeCheck className="w-3.5 h-3.5 text-[#20D5EC] shrink-0" />
+                                  )}
+                                </p>
+                                <p className="text-xs text-[#A1A1AA] truncate">
+                                  @{tu.username} · {formatCompactCount(tu.followersCount)} followers ·{' '}
+                                  {formatCompactCount(tu.likesCount)} likes
+                                </p>
+                                {tu.bio && (
+                                  <p className="text-[11px] text-white/70 truncate mt-0.5">{tu.bio}</p>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => executeSearch(tu.username, 'videos')}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#fe2c55] hover:bg-[#e51937] text-white text-xs font-bold cursor-pointer"
+                              >
+                                Clips
+                              </button>
+                              <a
+                                href={tu.tiktokProfileUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`Open @${tu.username} on TikTok`}
+                                className="w-8 h-8 rounded-lg bg-[#262626] hover:bg-zinc-700 flex items-center justify-center text-white"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                {/* Original TikTok Videos (Watch in App + 1-Tap MP4 Download) */}
+                {(resultTab === 'top' || resultTab === 'tiktok' || resultTab === 'videos') &&
+                  tiktokVideos.length > 0 && (
+                    <section className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#fe2c55]">
+                          Original TikTok Videos
+                        </h3>
+                        <span className="text-[11px] text-[#A1A1AA]">Tap to watch or download</span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {tiktokVideos.map((tv) => (
+                          <div
+                            key={tv.id}
+                            onClick={() => handleOpenTikTokClip(tv)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') handleOpenTikTokClip(tv);
+                            }}
+                            className="relative aspect-[9/16] rounded-xl overflow-hidden bg-[#141418] border border-white/10 text-left cursor-pointer group"
+                          >
+                            <img
+                              src={tv.coverUrl || STARTER_VISUALS.colombo}
+                              alt={tv.title || tv.authorUsername}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/15 to-black/35" />
+
+                            <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1">
+                              <span className="px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-[10px] font-bold text-[#20D5EC]">
+                                TikTok · {tv.durationSec}s
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDownloadTikTokClip(tv, e)}
+                                aria-label={`Download @${tv.authorUsername} video`}
+                                title="Download MP4"
+                                className="w-8 h-8 rounded-full bg-black/75 hover:bg-[#fe2c55] text-white flex items-center justify-center cursor-pointer transition-colors shadow-lg"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            <div className="absolute bottom-2.5 left-2.5 right-2.5 space-y-1">
+                              <p className="text-xs text-white font-medium line-clamp-2">
+                                {tv.title || `Clip by @${tv.authorUsername}`}
+                              </p>
+                              <div className="flex items-center justify-between text-[11px] text-white/85">
+                                <span className="truncate font-semibold">@{tv.authorUsername}</span>
+                                <span className="flex items-center gap-1 shrink-0 tabular-nums">
+                                  <Play className="w-3 h-3 fill-current" />
+                                  {formatCompactCount(tv.viewsCount)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                {/* SL TIKTOK Users Matches */}
                 {(resultTab === 'top' || resultTab === 'users') && matchedUsers.length > 0 && (
                   <section className="space-y-3">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#A1A1AA]">Users</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#A1A1AA]">
+                      SL TIKTOK Creators
+                    </h3>
                     <div className="space-y-2.5">
                       {matchedUsers.map((u) => {
                         const isMe = Boolean(currentUser && u.uid === currentUser.uid);
@@ -507,10 +767,12 @@ export function SearchScreen({
                   </section>
                 )}
 
-                {/* Videos Matches */}
+                {/* SL TIKTOK Videos Matches */}
                 {(resultTab === 'top' || resultTab === 'videos') && matchedVideos.length > 0 && (
                   <section className="space-y-3">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#A1A1AA]">Videos</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#A1A1AA]">
+                      SL TIKTOK Videos
+                    </h3>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                       {matchedVideos.map((v) => (
                         <button
@@ -546,13 +808,19 @@ export function SearchScreen({
                   </section>
                 )}
 
-                {matchedVideos.length === 0 && matchedUsers.length === 0 && matchedSounds.length === 0 && (
-                  <div className="py-16 text-center space-y-2">
-                    <Search className="w-10 h-10 mx-auto text-[#A1A1AA]" />
-                    <p className="text-sm font-bold text-white">No results for &ldquo;{submittedQuery}&rdquo;</p>
-                    <p className="text-xs text-[#A1A1AA]">Try searching another video, sound, or creator.</p>
-                  </div>
-                )}
+                {matchedVideos.length === 0 &&
+                  matchedUsers.length === 0 &&
+                  matchedSounds.length === 0 &&
+                  tiktokVideos.length === 0 &&
+                  tiktokUsers.length === 0 && (
+                    <div className="py-16 text-center space-y-2">
+                      <Search className="w-10 h-10 mx-auto text-[#A1A1AA]" />
+                      <p className="text-sm font-bold text-white">No results for &ldquo;{submittedQuery}&rdquo;</p>
+                      <p className="text-xs text-[#A1A1AA]">
+                        Try searching another creator name, hashtag, or paste a TikTok video link.
+                      </p>
+                    </div>
+                  )}
               </div>
             )}
           </div>
@@ -683,6 +951,66 @@ export function SearchScreen({
                 })}
               </div>
             </section>
+
+            {/* 3b. Trending on Original TikTok (Watch & Download) */}
+            {trendingTikToks.length > 0 && (
+              <section className="space-y-3 border-t border-white/10 pt-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-bold text-white flex items-center gap-1.5">
+                    <Flame className="w-4 h-4 text-[#fe2c55]" />
+                    <span>Trending on Original TikTok</span>
+                  </h2>
+                  <span className="text-[11px] text-[#20D5EC] font-semibold">Watch &amp; Download</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {trendingTikToks.slice(0, 6).map((tv) => (
+                    <div
+                      key={tv.id}
+                      onClick={() => handleOpenTikTokClip(tv)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') handleOpenTikTokClip(tv);
+                      }}
+                      className="relative aspect-[9/16] rounded-xl overflow-hidden bg-[#141418] border border-white/10 text-left cursor-pointer group"
+                    >
+                      <img
+                        src={tv.coverUrl || STARTER_VISUALS.colombo}
+                        alt={tv.title || tv.authorUsername}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/15 to-black/30" />
+                      <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1">
+                        <span className="px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-bold text-[#20D5EC]">
+                          TikTok
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDownloadTikTokClip(tv, e)}
+                          aria-label={`Download @${tv.authorUsername} video`}
+                          className="w-8 h-8 rounded-full bg-black/75 hover:bg-[#fe2c55] text-white flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="absolute bottom-2.5 left-2.5 right-2.5 space-y-1">
+                        <p className="text-xs text-white font-medium line-clamp-2">
+                          {tv.title || `Clip by @${tv.authorUsername}`}
+                        </p>
+                        <div className="flex items-center justify-between text-[11px] text-white/85">
+                          <span className="truncate font-semibold">@{tv.authorUsername}</span>
+                          <span className="flex items-center gap-1 shrink-0 tabular-nums">
+                            <Play className="w-3 h-3 fill-current" />
+                            {formatCompactCount(tv.viewsCount)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* 4. 'Popular LIVE' Section at the bottom */}
             <section className="space-y-3 border-t border-white/10 pt-4">

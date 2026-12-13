@@ -54,6 +54,7 @@ export interface UserProfile {
   isSuspended: boolean;
   isVerified: boolean;
   lastVerifiedOrderId?: string;
+  lastCoinOrderId?: string;
   followersCount: number;
   followingCount: number;
   totalLikesCount: number;
@@ -148,6 +149,8 @@ export interface WalletTransaction {
   platformFeeLkr?: number;
   gateway?: string;
   payhereOrderId?: string;
+  verifiedByGateway?: boolean;
+  fulfillmentSignature?: string;
   description: string;
   createdAt: Timestamp | null;
 }

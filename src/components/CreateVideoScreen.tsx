@@ -25,6 +25,7 @@ import { TRANSLATIONS } from '../i18n/translations';
 import { MusicLibraryModal } from './MusicLibraryModal';
 import { CreateEditorStep } from './CreateEditorStep';
 import { CreatePostStep } from './CreatePostStep';
+import { useBackHandler } from '../utils/backNavigation';
 import {
   CAMERA_FILTERS,
   CameraDurationMode,
@@ -148,6 +149,23 @@ export function CreateVideoScreen({
   const chunksRef = useRef<BlobPart[]>([]);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const tiktokMp4InputRef = useRef<HTMLInputElement | null>(null);
+
+  useBackHandler(showMusicModal, () => setShowMusicModal(false), 50);
+  useBackHandler(capcutPromptOpen, () => setCapcutPromptOpen(false), 45);
+  useBackHandler(
+    step === 'post',
+    () => setStep(durationMode === 'TEXT' && !selectedBlob ? 'textStory' : 'edit'),
+    35
+  );
+  useBackHandler(step === 'edit', () => setStep('camera'), 35);
+  useBackHandler(
+    step === 'textStory' || step === 'tiktokImport',
+    () => {
+      setBottomTab('CAMERA');
+      setStep('camera');
+    },
+    35
+  );
 
   useEffect(() => {
     if (initialSound) setSelectedTrack(initialSound);
@@ -487,6 +505,51 @@ export function CreateVideoScreen({
     onNotify('Saved to Drafts!');
   };
 
+  const capturePosterBlob = async (videoObjectUrl: string): Promise<Blob | null> => {
+    return new Promise((resolve) => {
+      const vid = document.createElement('video');
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = 'metadata';
+      const timeout = window.setTimeout(() => {
+        resolve(null);
+      }, 3000);
+      const cleanup = () => window.clearTimeout(timeout);
+      vid.onloadeddata = () => {
+        try {
+          vid.currentTime = Math.min(0.5, vid.duration ? vid.duration * 0.1 : 0);
+        } catch {
+          // Ignore seek errors
+        }
+      };
+      vid.onseeked = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = vid.videoWidth || 540;
+          canvas.height = vid.videoHeight || 960;
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(vid, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(
+            (blob) => {
+              cleanup();
+              resolve(blob);
+            },
+            'image/jpeg',
+            0.8
+          );
+        } catch {
+          cleanup();
+          resolve(null);
+        }
+      };
+      vid.onerror = () => {
+        cleanup();
+        resolve(null);
+      };
+      vid.src = videoObjectUrl;
+    });
+  };
+
   const handlePublish = async () => {
     if (publishing) return;
     setPublishing(true);
@@ -497,8 +560,18 @@ export function CreateVideoScreen({
       const serializedStickers = stickers.map(serializeSticker);
       const safeCoverUrl =
         coverThumbnailUrl && !coverThumbnailUrl.startsWith('blob:') ? coverThumbnailUrl : '';
-      const effectiveThumbnail =
+      let effectiveThumbnail =
         safeCoverUrl || tiktokResolvedThumb || currentUser.coverUrl || STARTER_VISUALS.colombo;
+
+      if (!safeCoverUrl && !selectedIsImage && previewUrl && selectedBlob) {
+        const posterBlob = await capturePosterBlob(previewUrl).catch(() => null);
+        if (posterBlob) {
+          const uploadedThumb = await uploadMediaFile(posterBlob).catch(() => '');
+          if (uploadedThumb && !uploadedThumb.startsWith('blob:') && !uploadedThumb.startsWith('idb:')) {
+            effectiveThumbnail = uploadedThumb;
+          }
+        }
+      }
 
       let createdPost: VideoPost | null = null;
 

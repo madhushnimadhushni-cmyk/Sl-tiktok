@@ -1,12 +1,12 @@
-const CACHE_NAME = 'changing-life-pwa-v2';
+const CACHE_NAME = 'sl-tiktok-pwa-v3';
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/manifest.json',
-  '/icon.svg',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/apple-touch-icon.png',
+  '/manifest.json?v=3',
+  '/pwa-192x192.png?v=3',
+  '/pwa-512x512.png?v=3',
+  '/pwa-maskable-512x512.png?v=3',
+  '/apple-touch-icon.png?v=3',
 ];
 
 self.addEventListener('install', (event) => {

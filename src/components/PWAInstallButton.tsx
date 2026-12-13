@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Copy, Download, ExternalLink, Smartphone, X } from 'lucide-react';
+import { Copy, Download, ExternalLink, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { LanguageCode } from '../types';
+import { useBackHandler } from '../utils/backNavigation';
 
 interface PWAInstallButtonProps {
   language: LanguageCode;
@@ -19,6 +20,8 @@ export function PWAInstallButton({
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useBackHandler(showGuide, () => setShowGuide(false), 55);
 
   const isInIframe =
     typeof window !== 'undefined' &&
@@ -85,9 +88,11 @@ export function PWAInstallButton({
           <div className="w-full max-w-md bg-[#141418] border border-white/15 rounded-2xl p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#FE2C55]/15 border border-[#FE2C55]/30 flex items-center justify-center shrink-0">
-                  <Smartphone className="w-4 h-4 text-[#FE2C55]" />
-                </div>
+                <img
+                  src="/pwa-192x192.png?v=3"
+                  alt="SL TIKTOK"
+                  className="w-9 h-9 rounded-xl object-cover border border-white/15 shrink-0"
+                />
                 <h3 className="font-display text-base font-bold text-white truncate">
                   {language === 'si'
                     ? 'SL TIKTOK තනි App එකක් ලෙස Download කරන්න'

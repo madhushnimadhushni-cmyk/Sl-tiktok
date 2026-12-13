@@ -16,6 +16,7 @@
         "isSuspended": { "type": "boolean" },
         "isVerified": { "type": "boolean" },
         "lastVerifiedOrderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastCoinOrderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "followersCount": { "type": "number" },
         "followingCount": { "type": "number" },
         "totalLikesCount": { "type": "number" },
@@ -113,6 +114,8 @@
         "platformFeeLkr": { "type": "number" },
         "gateway": { "type": "string", "maxLength": 40 },
         "payhereOrderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "verifiedByGateway": { "type": "boolean" },
+        "fulfillmentSignature": { "type": "string", "maxLength": 128 },
         "description": { "type": "string", "minLength": 1, "maxLength": 200 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -172,6 +175,7 @@
         "totalBoostRevenueLkr": { "type": "number" },
         "totalVerifiedBadgeLkr": { "type": "number" },
         "totalPayoutFeesLkr": { "type": "number" },
+        "totalSubscriptionRevenueLkr": { "type": "number" },
         "totalRevenueLkr": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

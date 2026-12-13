@@ -66,6 +66,7 @@ import { LanguageCode, UserProfile, VideoPost } from '../types';
 import { TRANSLATIONS } from '../i18n/translations';
 import { PasswordInput } from './PasswordInput';
 import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
+import { useBackHandler } from '../utils/backNavigation';
 
 interface ProfileScreenProps {
   currentUser: UserProfile;
@@ -150,6 +151,11 @@ export function ProfileScreen({
   const [authPassword, setAuthPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  useBackHandler(accountModalOpen, () => setAccountModalOpen(false), 50);
+  useBackHandler(showViewsModal, () => setShowViewsModal(false), 50);
+  useBackHandler(editingStatus, () => setEditingStatus(false), 50);
+  useBackHandler(editing, () => setEditing(false), 45);
 
   const loadVideos = async () => {
     setRepostedVideos(getRepostedVideos(currentUser.uid));

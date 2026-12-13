@@ -70,7 +70,7 @@ export function SideMenuDrawer({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <img
-                src="/pwa-192x192.png"
+                src="/pwa-192x192.png?v=3"
                 alt="SL TIKTOK"
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-lg object-cover border border-white/10 shrink-0"

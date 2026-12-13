@@ -254,7 +254,7 @@ export function AuthModal({
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <img
-              src="/pwa-192x192.png"
+              src="/pwa-192x192.png?v=3"
               alt="SL TIKTOK"
               referrerPolicy="no-referrer"
               className="w-10 h-10 rounded-xl object-cover border border-white/15 shrink-0"

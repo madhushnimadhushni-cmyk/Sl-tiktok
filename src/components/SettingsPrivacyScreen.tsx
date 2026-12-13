@@ -76,6 +76,7 @@ import {
 } from '../utils/systemCheckHelpers';
 import { LanguageCode, UserProfile } from '../types';
 import { TRANSLATIONS } from '../i18n/translations';
+import { useBackHandler } from '../utils/backNavigation';
 
 interface SettingsPrivacyScreenProps {
   currentUser: UserProfile;
@@ -285,6 +286,9 @@ export function SettingsPrivacyScreen({
   const [helpQuery, setHelpQuery] = useState('');
   const [termsTab, setTermsTab] = useState<'terms' | 'privacy' | 'copyright'>('terms');
   const [confirmModal, setConfirmModal] = useState<'logout' | 'switch' | 'refreshFeed' | null>(null);
+
+  useBackHandler(Boolean(confirmModal), () => setConfirmModal(null), 55);
+  useBackHandler(navStack.length > 1, popRoute, 35);
 
   const runSystemChecks = useCallback(async () => {
     setCheckingSystems(true);

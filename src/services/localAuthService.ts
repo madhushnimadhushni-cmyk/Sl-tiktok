@@ -100,6 +100,50 @@ export function setLocalSessionUser(email: string, profile: UserProfile): void {
   window.dispatchEvent(new CustomEvent(LOCAL_AUTH_UPDATED_EVENT));
 }
 
+const LOCAL_GUEST_CREATOR_KEY = 'sltiktok_guest_creator_v1';
+
+export function getOrCreateGuestCreatorProfile(): UserProfile {
+  const existingSession = getLocalSessionUser();
+  if (existingSession?.profile?.uid) {
+    return existingSession.profile;
+  }
+  try {
+    const raw = localStorage.getItem(LOCAL_GUEST_CREATOR_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as UserProfile;
+      if (parsed?.uid && parsed?.username) return parsed;
+    }
+  } catch {
+    // Ignore corrupt cache
+  }
+  const suffix = Math.random().toString(36).slice(2, 6);
+  const guestProfile: UserProfile = {
+    uid: `local_guest_${suffix}_${Date.now().toString(36)}`,
+    username: `sl_creator_${suffix}`,
+    displayName: `SL Creator ${suffix.toUpperCase()}`,
+    bio: '',
+    avatarUrl: '/src/assets/images/sl_creator_avatar_1796749679195.jpg',
+    coverUrl: '/src/assets/images/sl_colombo_night_1796749677863.jpg',
+    role: 'user',
+    isPrivate: false,
+    isSuspended: false,
+    isVerified: false,
+    followersCount: 0,
+    followingCount: 0,
+    totalLikesCount: 0,
+    coinsBalance: 0,
+    diamondsBalance: 0,
+    adEarningsUsd: 0,
+    createdAt: null,
+  };
+  try {
+    localStorage.setItem(LOCAL_GUEST_CREATOR_KEY, JSON.stringify(guestProfile));
+  } catch {
+    // Ignore quota errors
+  }
+  return guestProfile;
+}
+
 export function clearLocalSessionUser(): void {
   localStorage.removeItem(LOCAL_SESSION_KEY);
   window.dispatchEvent(new CustomEvent(LOCAL_AUTH_UPDATED_EVENT));

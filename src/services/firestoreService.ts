@@ -382,26 +382,81 @@ export function getStarterFeedReels(): VideoPost[] {
   }));
 }
 
+function extractCreatedAtMs(post: VideoPost): number {
+  const rec = post as unknown as { createdAtMs?: number; createdAt?: { seconds?: number; toMillis?: () => number } };
+  if (typeof rec.createdAtMs === 'number') return rec.createdAtMs;
+  if (rec.createdAt && typeof rec.createdAt.toMillis === 'function') return rec.createdAt.toMillis();
+  if (rec.createdAt && typeof rec.createdAt.seconds === 'number') return rec.createdAt.seconds * 1000;
+  return 0;
+}
+
+async function fetchServerSharedVideos(maxItems = 60, creatorId = ''): Promise<VideoPost[]> {
+  try {
+    const url = creatorId
+      ? `/api/videos?limit=${encodeURIComponent(String(maxItems))}&creatorId=${encodeURIComponent(creatorId)}`
+      : `/api/videos?limit=${encodeURIComponent(String(maxItems))}`;
+    const res = await withTimeout(fetch(url), 5000, 'Fetch shared videos');
+    if (!res.ok) return [];
+    const data = (await res.json()) as { videos?: Array<VideoPost & { createdAtMs?: number }> };
+    if (!Array.isArray(data.videos)) return [];
+    return data.videos.map((v) => ({
+      ...v,
+      createdAt:
+        v.createdAt ||
+        (v.createdAtMs ? Timestamp.fromMillis(v.createdAtMs) : null),
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchForYouFeed(maxItems = 20): Promise<VideoPost[]> {
   const localPublic = getLocalPublishedVideos().filter((v) => v.visibility === 'PUBLIC');
   const starter = getStarterFeedReels();
-  try {
-    const q = query(
-      collection(db, 'videos'),
-      where('status', '==', 'ACTIVE'),
-      where('visibility', '==', 'PUBLIC'),
-      orderBy('createdAt', 'desc'),
-      limit(maxItems)
-    );
-    const snap = await withTimeout(getDocs(q), 6500, 'Fetch feed');
-    const remote = snap.docs.map((d) => d.data() as VideoPost);
-    return mergeVideoLists(mergeVideoLists(localPublic, remote), starter).slice(
-      0,
-      maxItems + localPublic.length + starter.length
-    );
-  } catch {
-    return mergeVideoLists(localPublic, starter);
-  }
+
+  const fetchFirestoreVideos = async (): Promise<VideoPost[]> => {
+    try {
+      const q = query(
+        collection(db, 'videos'),
+        where('status', '==', 'ACTIVE'),
+        where('visibility', '==', 'PUBLIC'),
+        orderBy('createdAt', 'desc'),
+        limit(maxItems)
+      );
+      const snap = await withTimeout(getDocs(q), 6500, 'Fetch feed');
+      return snap.docs.map((d) => d.data() as VideoPost);
+    } catch {
+      try {
+        const fallbackQ = query(
+          collection(db, 'videos'),
+          where('status', '==', 'ACTIVE'),
+          where('visibility', '==', 'PUBLIC'),
+          limit(Math.max(maxItems, 40))
+        );
+        const snap = await withTimeout(getDocs(fallbackQ), 6500, 'Fetch feed fallback');
+        return snap.docs
+          .map((d) => d.data() as VideoPost)
+          .sort((a, b) => extractCreatedAtMs(b) - extractCreatedAtMs(a))
+          .slice(0, maxItems);
+      } catch {
+        return [];
+      }
+    }
+  };
+
+  const [serverShared, remote] = await Promise.all([
+    fetchServerSharedVideos(Math.max(maxItems, 50)),
+    fetchFirestoreVideos(),
+  ]);
+
+  const combinedUserPosts = mergeVideoLists(
+    localPublic,
+    mergeVideoLists(serverShared, remote)
+  );
+  return mergeVideoLists(combinedUserPosts, starter).slice(
+    0,
+    maxItems + combinedUserPosts.length + starter.length
+  );
 }
 
 export async function fetchFollowingFeed(uid: string, maxItems = 20): Promise<VideoPost[]> {
@@ -620,14 +675,37 @@ export async function publishVideoPost(
   // Always save to local feed persistence immediately so feed & profile show the post right away
   saveLocalPublishedVideo(createdPost);
 
-  const canWriteFirestore =
-    Boolean(auth.currentUser?.emailVerified) &&
-    !isLocalPreviewUid(profile.uid) &&
-    auth.currentUser?.uid === profile.uid &&
+  // Sync to shared server feed whenever media is publicly addressable (works for all users & guests!)
+  const hasShareableMedia =
     !payload.videoUrl.startsWith('blob:') &&
     !isIdbUrl(payload.videoUrl) &&
     !safeThumbnail.startsWith('blob:') &&
     !isIdbUrl(safeThumbnail);
+
+  if (hasShareableMedia) {
+    try {
+      await withTimeout(
+        fetch('/api/videos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...createdPost,
+            slideUrls: safeSlideUrls,
+          }),
+        }),
+        7000,
+        'Shared video publish'
+      );
+    } catch (err) {
+      console.warn('Shared server video sync failed; kept locally:', err);
+    }
+  }
+
+  const canWriteFirestore =
+    Boolean(auth.currentUser?.emailVerified) &&
+    !isLocalPreviewUid(profile.uid) &&
+    auth.currentUser?.uid === profile.uid &&
+    hasShareableMedia;
 
   if (!canWriteFirestore) {
     return createdPost;
@@ -684,14 +762,23 @@ export async function publishVideoPost(
   try {
     await withTimeout(setDoc(doc(db, 'videos', id), docData), 8000, 'Firestore publish');
   } catch (err) {
-    console.warn('Firestore video sync skipped or timed out; kept in local feed state:', err);
+    console.warn('Firestore video sync skipped or timed out; kept in shared & local feed:', err);
   }
 
   return createdPost;
 }
 
-export async function deleteVideoPost(videoId: string): Promise<void> {
+export async function deleteVideoPost(videoId: string, creatorId?: string): Promise<void> {
+  const localMatch = getLocalPublishedVideos().find((v) => v.id === videoId);
+  const resolvedCreatorId = creatorId || localMatch?.creatorId || auth.currentUser?.uid || '';
   deleteLocalPublishedVideo(videoId);
+
+  fetch(`/api/videos/${encodeURIComponent(videoId)}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ creatorId: resolvedCreatorId }),
+  }).catch(() => {});
+
   if (!auth.currentUser?.emailVerified) return;
   try {
     await withTimeout(deleteDoc(doc(db, 'videos', videoId)), 6000, 'Delete video');
@@ -714,6 +801,9 @@ function isLocalOnlyVideo(videoId: string): boolean {
 }
 
 export async function incrementViewCount(videoId: string): Promise<void> {
+  if (!videoId.startsWith('starter_') && !videoId.startsWith('tt_')) {
+    fetch(`/api/videos/${encodeURIComponent(videoId)}/view`, { method: 'POST' }).catch(() => {});
+  }
   if (!auth.currentUser?.emailVerified || isLocalOnlyVideo(videoId)) {
     return;
   }
@@ -1313,19 +1403,40 @@ export async function submitContentReport(
 }
 
 export async function fetchTrendingVideos(maxItems = 24): Promise<VideoPost[]> {
-  try {
-    const q = query(
-      collection(db, 'videos'),
-      where('status', '==', 'ACTIVE'),
-      where('visibility', '==', 'PUBLIC'),
-      orderBy('viewsCount', 'desc'),
-      limit(maxItems)
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as VideoPost);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'videos');
-  }
+  const localPublic = getLocalPublishedVideos().filter((v) => v.visibility === 'PUBLIC');
+  const fetchRemote = async (): Promise<VideoPost[]> => {
+    try {
+      const q = query(
+        collection(db, 'videos'),
+        where('status', '==', 'ACTIVE'),
+        where('visibility', '==', 'PUBLIC'),
+        orderBy('viewsCount', 'desc'),
+        limit(maxItems)
+      );
+      const snap = await withTimeout(getDocs(q), 6000, 'Fetch trending');
+      return snap.docs.map((d) => d.data() as VideoPost);
+    } catch {
+      try {
+        const fallbackQ = query(
+          collection(db, 'videos'),
+          where('status', '==', 'ACTIVE'),
+          where('visibility', '==', 'PUBLIC'),
+          limit(maxItems)
+        );
+        const snap = await withTimeout(getDocs(fallbackQ), 6000, 'Fetch trending fallback');
+        return snap.docs
+          .map((d) => d.data() as VideoPost)
+          .sort((a, b) => (b.viewsCount || 0) - (a.viewsCount || 0));
+      } catch {
+        return [];
+      }
+    }
+  };
+  const [serverShared, remote] = await Promise.all([
+    fetchServerSharedVideos(maxItems),
+    fetchRemote(),
+  ]);
+  return mergeVideoLists(localPublic, mergeVideoLists(serverShared, remote)).slice(0, maxItems);
 }
 
 export async function searchCreatorsAndTags(rawQuery: string): Promise<{
@@ -1896,8 +2007,10 @@ export function observeNotifications(
 
 export async function fetchMyVideos(uid: string): Promise<VideoPost[]> {
   const localMine = getLocalPublishedVideos(uid);
+  const serverMine = uid ? await fetchServerSharedVideos(40, uid) : [];
+  const mergedBase = mergeVideoLists(localMine, serverMine);
   if (!uid || isLocalPreviewUid(uid) || !auth.currentUser) {
-    return localMine;
+    return mergedBase;
   }
   try {
     const q = query(
@@ -1908,19 +2021,26 @@ export async function fetchMyVideos(uid: string): Promise<VideoPost[]> {
     );
     const snap = await withTimeout(getDocs(q), 8000, 'Fetch my videos');
     const remote = snap.docs.map((d) => d.data() as VideoPost);
-    return mergeVideoLists(localMine, remote);
+    return mergeVideoLists(mergedBase, remote);
   } catch {
-    return localMine;
+    return mergedBase;
   }
 }
 
 export function observeMyVideos(uid: string, onData: (videos: VideoPost[]) => void): Unsubscribe {
   let latestRemote: VideoPost[] = [];
+  let latestServer: VideoPost[] = [];
   const emitMerged = () => {
-    onData(mergeVideoLists(getLocalPublishedVideos(uid), latestRemote));
+    onData(mergeVideoLists(getLocalPublishedVideos(uid), mergeVideoLists(latestServer, latestRemote)));
   };
 
   emitMerged();
+  if (uid) {
+    fetchServerSharedVideos(40, uid).then((items) => {
+      latestServer = items;
+      emitMerged();
+    });
+  }
   const handleLocalChange = () => emitMerged();
   window.addEventListener(LOCAL_VIDEOS_UPDATED_EVENT, handleLocalChange);
 
@@ -2375,12 +2495,16 @@ export async function purchaseCoinsInFirestore(params: {
   gateway: string;
   platformFeePct: number;
   payhereOrderId?: string;
+  verifiedByGateway?: boolean;
+  fulfillmentSignature?: string;
 }): Promise<number> {
   const txId = params.payhereOrderId?.replace(/[^a-zA-Z0-9_\-]/g, '_') || makeId('tx');
   const safeCoins = Math.max(1, Math.min(50000, Math.floor(params.coins)));
   const safeLkr = Number(Math.max(0, params.priceLkr).toFixed(2));
   const feeUsd = Number(((params.priceUsd * params.platformFeePct) / 100).toFixed(2));
   const feeLkr = Number(((safeLkr * params.platformFeePct) / 100).toFixed(2));
+  const safeSig = (params.fulfillmentSignature || `local_${txId}`).slice(0, 128);
+  const isVerifiedGateway = Boolean(params.verifiedByGateway);
 
   const runLocalFallback = () => {
     const updated = adjustLocalUserWallet(params.uid, { coinsDelta: safeCoins });
@@ -2424,7 +2548,10 @@ export async function purchaseCoinsInFirestore(params: {
         { coinSalesLkr: safeLkr }
       );
 
-      tx.update(userRef, { coinsBalance: nextCoins });
+      tx.update(userRef, {
+        coinsBalance: nextCoins,
+        lastCoinOrderId: txId,
+      });
       tx.set(txRef, {
         id: txId,
         userId: params.uid,
@@ -2438,6 +2565,8 @@ export async function purchaseCoinsInFirestore(params: {
         platformFeeLkr: feeLkr,
         gateway: params.gateway.slice(0, 40),
         payhereOrderId: txId,
+        verifiedByGateway: isVerifiedGateway,
+        fulfillmentSignature: safeSig,
         description: `Purchased ${safeCoins} Coins via ${params.gateway} (LKR ${safeLkr.toLocaleString()})`.slice(0, 200),
         createdAt: serverTimestamp(),
       });
@@ -2697,10 +2826,14 @@ export async function subscribeToCreatorInFirestore(params: {
         });
       }
 
-      const nextTotals = buildIncrementedOwnerTotals(
-        ownerMainSnap.exists() ? (ownerMainSnap.data() as Partial<OwnerSettingsMain>) : null,
-        { giftCommissionLkr: breakdown.platformFeeLkr }
-      );
+      const prevOwnerData = ownerMainSnap.exists()
+        ? (ownerMainSnap.data() as Partial<OwnerSettingsMain>)
+        : null;
+      const prevSubLkr = Number(prevOwnerData?.totalSubscriptionRevenueLkr || 0);
+      const nextSubLkr = Number((prevSubLkr + breakdown.platformFeeLkr).toFixed(2));
+      const nextTotals = buildIncrementedOwnerTotals(prevOwnerData, {
+        payoutFeesLkr: 0,
+      });
 
       tx.set(txRef, {
         id: txId,
@@ -2725,7 +2858,8 @@ export async function subscribeToCreatorInFirestore(params: {
           totalBoostRevenueLkr: nextTotals.boostRevenueLkr,
           totalVerifiedBadgeLkr: nextTotals.verifiedBadgeLkr,
           totalPayoutFeesLkr: nextTotals.payoutFeesLkr,
-          totalRevenueLkr: nextTotals.totalRevenueLkr,
+          totalSubscriptionRevenueLkr: nextSubLkr,
+          totalRevenueLkr: Number((nextTotals.totalRevenueLkr + breakdown.platformFeeLkr).toFixed(2)),
           updatedAt: serverTimestamp(),
         });
       }
@@ -2751,10 +2885,14 @@ export async function boostVideoWithPayHereInFirestore(params: {
   priceLkr: number;
   usdToLkrRate: number;
   payhereOrderId: string;
+  verifiedByGateway?: boolean;
+  fulfillmentSignature?: string;
 }): Promise<void> {
   const txId = params.payhereOrderId.replace(/[^a-zA-Z0-9_\-]/g, '_');
   const safeLkr = Number(Math.max(1, params.priceLkr).toFixed(2));
   const priceUsd = Number((safeLkr / Math.max(1, params.usdToLkrRate)).toFixed(2));
+  const safeSig = (params.fulfillmentSignature || `local_${txId}`).slice(0, 128);
+  const isVerifiedGateway = Boolean(params.verifiedByGateway);
 
   const recordLocal = () => {
     appendLocalTransaction({
@@ -2812,6 +2950,8 @@ export async function boostVideoWithPayHereInFirestore(params: {
         platformFeeLkr: safeLkr,
         gateway: 'PayHere',
         payhereOrderId: txId,
+        verifiedByGateway: isVerifiedGateway,
+        fulfillmentSignature: safeSig,
         description: `Video Boost (${params.tierLabel}) via PayHere`.slice(0, 200),
         createdAt: serverTimestamp(),
       });
@@ -2857,10 +2997,14 @@ export async function activateVerifiedBadgeWithPayHereInFirestore(params: {
   priceLkr: number;
   usdToLkrRate: number;
   payhereOrderId: string;
+  verifiedByGateway?: boolean;
+  fulfillmentSignature?: string;
 }): Promise<void> {
   const txId = params.payhereOrderId.replace(/[^a-zA-Z0-9_\-]/g, '_');
   const safeLkr = Number(Math.max(1, params.priceLkr).toFixed(2));
   const priceUsd = Number((safeLkr / Math.max(1, params.usdToLkrRate)).toFixed(2));
+  const safeSig = (params.fulfillmentSignature || `local_${txId}`).slice(0, 128);
+  const isVerifiedGateway = Boolean(params.verifiedByGateway);
 
   const recordLocal = () => {
     adjustLocalUserWallet(params.uid, { isVerified: true });
@@ -2919,6 +3063,8 @@ export async function activateVerifiedBadgeWithPayHereInFirestore(params: {
         platformFeeLkr: safeLkr,
         gateway: 'PayHere',
         payhereOrderId: txId,
+        verifiedByGateway: isVerifiedGateway,
+        fulfillmentSignature: safeSig,
         description: `Verified Badge (${params.planLabel}) via PayHere`.slice(0, 200),
         createdAt: serverTimestamp(),
       });
@@ -3003,10 +3149,16 @@ export async function submitPayoutRequestInFirestore(params: {
       updatedAt: null,
     };
     saveLocalPayoutRequest(record);
+    const payoutHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (auth.currentUser) {
+      const token = await auth.currentUser.getIdToken().catch(() => '');
+      if (token) payoutHeaders.Authorization = `Bearer ${token}`;
+    }
     fetch('/api/payouts', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: payoutHeaders,
       body: JSON.stringify({
+        id: requestId,
         uid: params.uid,
         username: params.username,
         amountDiamonds: requested,
@@ -3054,6 +3206,22 @@ export async function submitPayoutRequestInFirestore(params: {
       });
       return nextDiamonds;
     });
+
+    const payoutHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+    const token = await auth.currentUser.getIdToken().catch(() => '');
+    if (token) payoutHeaders.Authorization = `Bearer ${token}`;
+    fetch('/api/payouts', {
+      method: 'POST',
+      headers: payoutHeaders,
+      body: JSON.stringify({
+        id: requestId,
+        uid: params.uid,
+        username: params.username,
+        amountDiamonds: requested,
+        method: params.method,
+        destinationLabel: params.destinationLabel,
+      }),
+    }).catch(() => {});
 
     return {
       request: {
